@@ -287,6 +287,7 @@ async function openOrgRoster(teamId){
     </div>
     <h1 style="font-size:22px;margin:0 0 2px">${esc(team.name)}</h1>
     <p style="color:var(--muted);font-size:13px;margin:0 0 14px">${esc(sportName(team.sport_key))}${team.level?' · '+esc(team.level):''} · ${rows.length} on roster</p>
+    <button class="btn" id="orgPractice" style="margin-bottom:10px">Run a practice</button>
     <button class="btn ghost" id="orgBodyInsights" style="margin-bottom:16px">Body assessment dashboard</button>
 
     <div class="card app-pad" style="margin-bottom:16px">
@@ -322,6 +323,8 @@ async function openOrgRoster(teamId){
   </div>`;
   $("#orgBack").onclick=openMyOrg;
   $("#orgDone2").onclick=()=>renderApp('account');
+  // Guarded like the other optional org helpers: if coach-practice.js did not load, the roster still works.
+  { const p=$("#orgPractice"); if(p){ if(typeof openTeamPractice==='function') p.onclick=()=>openTeamPractice(teamId); else p.hidden=true; } }
   $("#orgBodyInsights").onclick=()=>openOrgBodyInsights(teamId);
   $('#orgCopyCode').onclick=async()=>{
     try{await navigator.clipboard.writeText(team.join_code);toast('Join code copied');}
