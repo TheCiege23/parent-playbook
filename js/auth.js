@@ -116,12 +116,29 @@ async function logOutOfApp(){
   state.user=null; state.athletes=[]; state.active=null; renderAuth('login');
 }
 
+// The athletes this account is here FOR: children in a household it belongs to, and children it was
+// invited to (co-parent, family view, coach). Row-level security also returns every child on a roster
+// this account runs, so that "Your rosters" can list them. Those are another family's children. Left
+// in state.athletes they showed up in the Switch list and opened in the full parent shell as "owner",
+// with every save refused by the database, and a coach with no child of their own landed on one at login.
+// The two lookups mirror private.can_view_athlete() and the coach grant; the roster screens query the
+// roster themselves and do not read state.athletes.
 async function loadAthletes(){
-  const { data, error } = await sb.from('athletes')
-    .select('id,first_name,nickname,birthdate,dominant_hand,family_id,created_at')
-    .order('created_at');
-  if(error){ console.error(error); throw error; }   // surface load failures instead of faking an empty list (which would misroute to onboarding)
-  state.athletes = data||[];
+  const uid=state.user&&state.user.id;
+  const [ath, fam, acc] = await Promise.all([
+    sb.from('athletes')
+      .select('id,first_name,nickname,birthdate,dominant_hand,family_id,created_at')
+      .order('created_at'),
+    uid ? sb.from('family_members').select('family_id').eq('guardian_id',uid) : Promise.resolve({ data:null, error:null }),
+    uid ? sb.from('athlete_access').select('athlete_id').eq('guardian_id',uid).is('revoked_at',null) : Promise.resolve({ data:null, error:null }),
+  ]);
+  // Surface load failures instead of faking an empty list (which would misroute to onboarding). The same
+  // goes for the two lookups: guessing here would either hide a parent's own child or show someone else's.
+  for(const r of [ath, fam, acc]) if(r.error){ console.error(r.error); throw r.error; }
+  const rows=ath.data||[];
+  if(!uid){ state.athletes = rows; return; }
+  const families=new Set((fam.data||[]).map(r=>r.family_id)), granted=new Set((acc.data||[]).map(r=>r.athlete_id));
+  state.athletes = rows.filter(a=>(a.family_id&&families.has(a.family_id))||granted.has(a.id));
 }
 
 // ===================================================================
