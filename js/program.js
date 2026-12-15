@@ -756,15 +756,19 @@ function skillsFor(sportKey, band, positions, opts){
   return pool;
 }
 
-// Whole weeks since a date, compared on local calendar days so DST can't shift a
-// boundary. Used to advance the plan every Monday-to-Monday the athlete has existed.
+// Calendar weeks since a date: how many Mondays have started since the Monday of that date's week.
+// The plan, the "Week N" header and the goal alternation all hang off this number, so it must only ever
+// change on a Monday. It used to count seven-day blocks from the date itself, which rotated the plan on
+// whatever weekday the profile was created and stranded the ticks a parent had already made that week.
+// Compared on local calendar days so DST can't shift a boundary. A bare YYYY-MM-DD (a season start) is
+// read as that local day; new Date() alone would read it as UTC midnight and land a day early west of UTC.
 function weeksSince(iso){
-  const d=iso?new Date(iso):null;
-  if(!d || isNaN(d.getTime())) return 0;
-  const n=new Date();
-  const start=Date.UTC(d.getFullYear(),d.getMonth(),d.getDate());
-  const today=Date.UTC(n.getFullYear(),n.getMonth(),n.getDate());
-  return Math.max(0, Math.floor((today-start)/604800000));
+  if(!iso) return 0;
+  const bare=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso));
+  const d=bare?new Date(Number(bare[1]),Number(bare[2])-1,Number(bare[3])):new Date(iso);
+  if(isNaN(d.getTime())) return 0;
+  const monday=x=>{ const t=Date.UTC(x.getFullYear(),x.getMonth(),x.getDate()); return t-((new Date(t).getUTCDay()+6)%7)*86400000; };
+  return Math.max(0, Math.round((monday(new Date())-monday(d))/604800000));
 }
 
 // ---- growth velocity ----

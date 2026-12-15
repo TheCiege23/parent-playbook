@@ -115,7 +115,7 @@ function obWelcome(){ return H`
   </div>
   ${ob.teamName?H`<div class="card app-pad" style="margin-top:14px;border-color:#CFE3DC;background:#EAF3F0">
     <div class="grow" style="border:none;padding:0"><div class="gi" style="background:#fff">🏅</div>
-      <div class="gt"><b>${esc(ob.teamName)}</b><span>Your coach's code is applied — sport, level and practice days are set.</span></div></div>
+      <div class="gt"><b>${esc(ob.teamName)}</b><span>Your coach's code is applied — sport, level and practice days are set, and your child joins this team's roster. The roster owner sees name, age, sport, stats and measurements only.</span></div></div>
   </div>`:''}
   <div style="margin-top:20px"><button class="btn" id="n">Get started</button></div>
   ${ob.teamName?'':H`<p class="muted-note" style="margin-top:14px">
@@ -129,7 +129,7 @@ function obBindTeamCodeLink(){
   link.onclick=e=>{
     e.preventDefault();
     const bg=sheet(H`<h3>Enter your team code</h3>
-      <p style="color:var(--muted);font-size:13px;margin:6px 0 12px">Fills in the sport, level and practice schedule. Your coach never sees your child's profile.</p>
+      <p style="color:var(--muted);font-size:13px;margin:6px 0 12px">Fills in the sport, level and practice schedule, and adds your child to that team's roster. Whoever runs the roster can see your child's name, age, sport, stats and measurements. Never games, journey or photos. You can leave the roster any time from Account.</p>
       <div class="field"><label for="tcIn">Code</label><input id="tcIn" autocapitalize="characters" placeholder="e.g. BEARS26"/></div>
       <div class="err" id="tcErr"></div>
       <button class="btn" id="tcGo">Apply code</button>
@@ -171,7 +171,7 @@ function obChild(){ return H`
     <p>Under 13, coordination and loving the game come first. We'll size every drill to where ${ob.athlete.first?esc(ob.athlete.first):'your child'} actually is.</p></div></div>
   ${ob.teamName?H`<div class="card app-pad" style="margin-bottom:14px;border-color:#CFE3DC;background:#EAF3F0">
     <div class="grow" style="border:none;padding:0"><div class="gi" style="background:#fff">🏅</div>
-      <div class="gt"><b>${esc(ob.teamName)}</b><span>Your coach's code is applied — sport, level and practice days are set.</span></div></div>
+      <div class="gt"><b>${esc(ob.teamName)}</b><span>Your coach's code is applied — sport, level and practice days are set, and your child joins this team's roster. The roster owner sees name, age, sport, stats and measurements only.</span></div></div>
   </div>`:H`<p class="muted-note" style="text-align:left;margin:0 2px 14px">
     Got a code from your coach? <a href="#" id="obWelcomeCode" style="color:var(--green-d)">Enter it</a> and we'll fill in the team's schedule.</p>`}
   <div class="field"><label for="cf">First name</label><input id="cf" placeholder="Marcus" value="${esc(ob.athlete.first)}"/></div>
@@ -242,7 +242,7 @@ function obSport(){
       <input id="obTeamCode" placeholder="e.g. HAWKS26" autocapitalize="characters" style="flex:1;min-width:0"/>
       <button class="btn sm" id="obTeamGo" style="flex:0 0 auto">Apply</button>
     </div>
-    <p style="font-size:11.5px;color:var(--muted);margin:6px 2px 0">Fills in the sport, level and the team's practice schedule. Your coach never sees your child's profile.</p>
+    <p style="font-size:11.5px;color:var(--muted);margin:6px 2px 0">Fills in the sport, level and the team's practice schedule, and adds your child to that team's roster. Whoever runs the roster can see your child's name, age, sport, stats and measurements. Never games, journey or photos. You can leave the roster any time from Account.</p>
     <div class="err" id="obTeamErr"></div>
   </div>`}
   <div class="field"><label>Sport</label>
