@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
-const EXPECTED_CACHE = 'pp-v154';
+const EXPECTED_CACHE = 'pp-v155';
 const required = [
   ['/', /Parent Playbook/i],
   ['/sw.js', new RegExp(`const CACHE = ['"]${EXPECTED_CACHE}['"]`)],
@@ -12,6 +12,9 @@ const required = [
   ['/js/body-sdk-report.mjs', /summarizeMeasurementResult/],
   ['/js/body-sdk-supabase.mjs', /company_body_assessments/],
   ['/css/body-insights.css', /bi-page/],
+  ['/youth-basketball-practice-plan', /45-minute basketball practice plan/],
+  ['/sitemap.xml', /playbookbp\.com\/coaches</],
+  ['/img/apple-touch-icon.png', /PNG/],
   ['/company-sdk-demo', /Company SDK demo/],
   ['/friday-demo', /Body intelligence that stays connected/],
   ['/company-persistence-demo', /company-persistence-demo\.mjs\?v=81/],

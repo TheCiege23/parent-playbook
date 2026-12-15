@@ -11,6 +11,9 @@ in a given week, the less the app adds at home.
 
 ## Pages
 - [Home](https://playbookbp.com/): the marketing page and the app itself — the app boots in place at `#app`.
+- [Coaches and trainers](https://playbookbp.com/coaches): how a coach connects with a family, and how a volunteer coach runs a whole team's practice.
+- [Youth basketball practice plan](https://playbookbp.com/youth-basketball-practice-plan): one full 45-minute practice for ages 5 to 8, drill by drill.
+- [Organizations](https://playbookbp.com/organizations): roster view for a league, club or school.
 - [Privacy Policy](https://playbookbp.com/privacy): what is collected about a child and why, and how to delete it.
 - [Terms of Service](https://playbookbp.com/terms)
 
