@@ -116,6 +116,22 @@ test('the landing page tells a volunteer coach what the app does for a team', ()
   assert.match(read('coaches.html'), /<section id="practice"[\s\S]*Run a practice[\s\S]*href="\/youth-basketball-practice-plan"/);
 });
 
+test('the landing page explains the week before the scan, and the nav follows the page', () => {
+  const html = read('index.html');
+  const order = [...html.matchAll(/<section id="([a-z-]+)"/g)].map(m => m[1]);
+  assert.deepEqual(order, ['how', 'inside-week', 'start', 'progress', 'invite', 'coaches', 'faq']);
+  const nav = /<nav class="lp-nav"[\s\S]*?<\/nav>/.exec(html)[0];
+  const links = [...nav.matchAll(/href="#([a-z-]+)"/g)].map(m => m[1]);
+  assert.deepEqual(links, order.filter(id => links.includes(id)), 'nav links are in page order');
+  // Every in-page link still has a section to land on.
+  for (const id of new Set([...html.matchAll(/data-scroll="#([a-z-]+)"/g)].map(m => m[1]))) assert.ok(order.includes(id), '#' + id);
+  // The scan section keeps its consent line and its link to the biometric policy.
+  const scan = /<section id="progress"[\s\S]*?<\/section>/.exec(html)[0];
+  assert.match(scan, /A signed release before every scan, and one tap to withdraw it\./);
+  assert.match(scan, /href="\/privacy#biometric"[^>]*>Read how scan data is handled under Illinois BIPA, Texas CUBI and Washington's My Health My Data Act<\/a>/);
+  assert.match(scan, /chest and waist are refused outright/);
+});
+
 test('the landing page structured data still parses', () => {
   const blocks = [...read('index.html').matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)];
   assert.ok(blocks.length >= 1);

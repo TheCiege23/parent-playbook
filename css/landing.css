@@ -24,7 +24,9 @@ body.in-app #landing{display:none}
 
 #landing{position:relative;z-index:3;background:var(--pp-bone);color:var(--pp-ink);
   font-family:'Public Sans',system-ui,sans-serif;line-height:1.5;overflow-x:hidden;overflow-x:clip}
-#landing h1,#landing h2,#landing h3{font-family:'Archivo',sans-serif;margin:0;text-wrap:balance}
+/* No margin here: an ID selector beats every section's own heading margin below and leaves each headline
+   touching what follows it. css/app.css already zeroes bare h1-h4. */
+#landing h1,#landing h2,#landing h3{font-family:'Archivo',sans-serif;text-wrap:balance}
 #landing p{text-wrap:pretty}
 /* No colour here: an ID selector would beat the landing button rules below
    and leave the buttons with inherited text. Decoration only. */
@@ -288,7 +290,7 @@ body.in-app #landing{display:none}
 
 /* ---------- footer ---------- */
 .lp-foot{background:var(--pp-pine-900);color:var(--pp-bone);padding:66px 0 44px}
-.lp-foot .top{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:40px}
+.lp-foot .top{display:grid;grid-template-columns:1.4fr 1fr 1fr 1fr;gap:40px}
 .lp-foot .brand{display:flex;align-items:center;gap:11px;margin-bottom:14px}
 .lp-foot .brand b{font-family:'Archivo';font-weight:800;font-size:17px}
 .lp-foot .top p{font-size:14.5px;line-height:1.6;color:rgba(246,242,233,.6);max-width:340px;margin:0}
@@ -385,9 +387,17 @@ body.in-app #landing{display:none}
   .lp-coach-sub{font-size:16px;margin-bottom:24px}
   .lp-coach-links{margin-top:22px}
   .lp-k{font-size:10.5px}
-  .lp-card{border-radius:20px;padding:26px 22px 24px}
-  .lp-card h3{font-size:19px}
-  .lp-card p{font-size:14.5px}
+  .lp-card{border-radius:18px;padding:18px;display:grid;grid-template-columns:38px 1fr;column-gap:14px;align-items:start}
+  .lp-card .num{display:none}
+  .lp-card .blk{width:38px;height:38px;border-radius:12px;grid-row:1 / span 2}
+  .lp-card h3{font-size:18px;margin:0 0 4px}
+  .lp-card p{font-size:14.5px;line-height:1.5;grid-column:2}
+  .lp-panel .dark{display:none}
+  .lp-scanshow{padding:52px 0 48px}
+  .lp-scanshow .sub{font-size:16px;margin-bottom:24px}
+  .scan-visual .lp-phone{display:none}
+  .scan-visual{align-items:stretch}
+  .scan-visual .lp-trend{max-width:none;margin-top:26px}
   .lp-week .sub{font-size:15.5px;margin-bottom:22px}
   .lp-grid7,.lp-shots{padding:0 20px 6px;margin:0 -20px}
   .lp-panel{border-radius:24px}
