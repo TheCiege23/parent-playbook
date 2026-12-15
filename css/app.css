@@ -1069,3 +1069,44 @@ html.native-app{--pp-top-inset:max(env(safe-area-inset-top, 0px), var(--safe-are
 html.native-app body{padding-top:var(--pp-top-inset)}
 html.native-app .roview{top:var(--pp-top-inset)}
 html.native-app .mv{padding-top:var(--pp-top-inset)}
+
+  /* Run a practice (js/coach-practice.js): a roster owner's session plan, group drills and coaching notes. */
+  .cp-page .cp-row{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 12px}
+  .cp-page .cp-row .chip{padding:8px 12px;font-size:13.5px;min-height:40px;cursor:pointer}
+  .cp-page .cp-tabs{margin-bottom:16px}
+  .cp-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:4px 0 12px}
+  .cp-head .pill{cursor:pointer;min-height:36px}
+  .cp-head .pill[disabled]{opacity:.4;cursor:default}
+  .cp-block{display:flex;gap:12px;align-items:flex-start;margin-bottom:10px}
+  .cp-when{flex:none;width:46px;text-align:center;background:var(--amber-s);border-radius:12px;padding:8px 0;line-height:1.1}
+  .cp-when b{display:block;font-size:17px}
+  .cp-when span{font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+  .cp-what{flex:1;min-width:0}
+  .cp-label{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin:2px 2px 5px}
+  .cp-water{background:#fff;border:1.5px dashed var(--line);border-radius:14px;padding:12px 14px;margin:0;font-size:13.5px;color:var(--muted)}
+  .cp-drill{background:#fff;border:1.5px solid var(--line);border-radius:14px;margin-bottom:8px}
+  .cp-drill summary{list-style:none;cursor:pointer;padding:12px 14px;display:flex;flex-direction:column;gap:2px;min-height:44px}
+  .cp-drill summary::-webkit-details-marker{display:none}
+  .cp-drill summary:focus-visible{outline:2px solid var(--green);outline-offset:2px;border-radius:12px}
+  .cp-drill .cp-t{font-weight:700;font-size:15px}
+  .cp-drill .cp-t::after{content:' ›';color:var(--muted);font-weight:400}
+  .cp-drill[open] .cp-t::after{content:' ⌄'}
+  .cp-drill .cp-m{font-size:12px;color:var(--muted)}
+  .cp-body{padding:0 14px 12px;font-size:14px;line-height:1.5}
+  .cp-body ol{margin:8px 0;padding-left:20px}
+  .cp-body li{margin-bottom:4px}
+  .cp-body p{margin:8px 0}
+  .cp-setup{color:var(--muted);font-size:13px}
+  .cp-say{background:#DFF0E8;color:var(--green-d);border-radius:10px;padding:8px 10px}
+  .cp-today{background:var(--amber-s);border-radius:10px;padding:8px 10px}
+  .cp-today-out{font-size:13px;line-height:1.45;margin:-2px 0 8px}
+  .cp-drill[open] + .cp-today-out{display:none}
+  .cp-today-in{display:grid;grid-template-columns:auto 84px auto 84px;gap:8px 10px;align-items:center;margin:0 0 8px;font-size:13.5px;font-weight:600}
+  .cp-today-in input{width:100%;min-height:42px;border:1.5px solid var(--line);border-radius:12px;padding:8px 10px;font:inherit;font-weight:600;background:#fff}
+  @media(max-width:400px){.cp-today-in{grid-template-columns:1fr 84px}}
+  .cp-card{margin-bottom:10px}
+  .cp-card p,.cp-card ul{margin:6px 0 0;font-size:14px;line-height:1.5}
+  .cp-card ul{padding-left:20px}
+  .cp-fine{font-size:12px;color:var(--muted);line-height:1.45;margin:8px 2px}
+  .cp-fine a{color:var(--green-d)}
+  .cp-foot{margin-top:22px}
