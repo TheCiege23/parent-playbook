@@ -18,7 +18,7 @@ FROM caddy:2-alpine
 WORKDIR /srv
 
 # Pages
-COPY index.html 404.html app-return.html privacy.html terms.html datadeletion.html coaches.html organizations.html friday-demo.html company-persistence-demo.html company-composition-demo.html ./
+COPY index.html 404.html app-return.html privacy.html terms.html datadeletion.html coaches.html organizations.html youth-basketball-practice-plan.html friday-demo.html company-persistence-demo.html company-composition-demo.html ./
 COPY tools/sdk-demo.html ./company-sdk-demo.html
 
 # Root assets and PWA plumbing

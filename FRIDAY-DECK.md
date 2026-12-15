@@ -13,8 +13,8 @@ Evidence baseline for this revision, all re-run on September 10, 2026:
 
 | Claim | Command | Result |
 | --- | --- | --- |
-| Release candidate | local Docker deployment smoke, then `node tools/deployment-smoke.cjs https://playbookbp.com/` | service worker `pp-v154`; live verification pending deployment |
-| JavaScript suite | `node --test "tests/*.test.cjs"` | 1176/1176 declared; 1175 passed, 1 skipped |
+| Release candidate | local Docker deployment smoke, then `node tools/deployment-smoke.cjs https://playbookbp.com/` | service worker `pp-v155`; live verification pending deployment |
+| JavaScript suite | `node --test "tests/*.test.cjs"` | 1185/1185 declared; 1184 passed, 1 skipped |
 | Database suite | `node tests/db/run.cjs` | 556/556 on a disposable cluster built from the real migrations: 535 security cases plus a 21-case restore and deletion rehearsal |
 | Buyer package | `node tools/acceptance.cjs` inside the extracted package | Unsigned candidate: 230 payload files; contracts 335/335; repository database 556/556, package replay pending |
 | Archive exclusions | `node tools/package-scan.cjs <package>` | no excluded content |
@@ -31,7 +31,7 @@ Evidence baseline for this revision, all re-run on September 10, 2026:
   predicted adult height.
 - An organization side: rostered athletes, consent, an organization-scoped record with audit and
   retention, and an SDK a company can host itself.
-- Build `pp-v154` is the tested release candidate; verify playbookbp.com with the production smoke after deployment.
+- Build `pp-v155` is the tested release candidate; verify playbookbp.com with the production smoke after deployment.
 
 *Speaker notes.* Lead with the journey, not the measurement — the measurement is a feature of a
 product parents already use for training, rest and schedule. Do not open on parity percentages.
