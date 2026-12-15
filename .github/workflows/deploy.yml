@@ -1,0 +1,79 @@
+# Deploy main to Railway.
+#
+# Railway is connected to this repository, but since 2026-10-24 it has refused to build pushes to main:
+# its automatic-deployment switch is off for the service and cannot be turned on (reason
+# NO_PROJECT_MEMBER_ACCESS). Every release after that date was started by hand. This workflow does the
+# same thing from here, so a merge to main reaches playbookbp.com without anyone remembering to deploy.
+#
+# It runs after the CI workflow finishes on a push to main, and only when CI passed, so a commit that
+# fails either suite is never deployed. It can also be started by hand from the Actions tab.
+#
+# The one secret it needs is RAILWAY_TOKEN: a Railway *project* token for the ParentPlaybook project's
+# production environment (Railway project -> Settings -> Tokens). A project token can deploy to that one
+# environment and nothing else. Without it the job fails, on purpose: a main that was not deployed
+# should not show green.
+#
+# If Railway's own trigger is ever repaired, turn one of the two off, or every merge deploys twice.
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  railway:
+    # workflow_run also fires for CI runs on pull requests whose branch is named main in a fork; only a
+    # push to this repository's main may reach the token.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      RAILWAY_SERVICE: caf9bbfb-1084-422b-913a-2b90d004410f
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check the deploy token is set
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+        run: |
+          if [ -z "$RAILWAY_TOKEN" ]; then
+            echo "::error::RAILWAY_TOKEN is not set, so main was not deployed. Create a project token for the production environment in Railway and save it as the repository secret RAILWAY_TOKEN."
+            exit 1
+          fi
+      - name: Install the Railway CLI
+        run: npm install --global @railway/cli
+      # --ci streams the build log and exits when the build ends, non-zero if it failed.
+      - name: Deploy to Railway
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+        run: railway up --ci --service "$RAILWAY_SERVICE"
+      # The build ending is not the new version serving. The smoke check expects the service-worker
+      # version in this commit, so it passes only once the site has switched over.
+      - name: Wait for playbookbp.com to serve this commit
+        run: |
+          for attempt in $(seq 1 12); do
+            if node tools/deployment-smoke.cjs https://playbookbp.com/; then exit 0; fi
+            echo "Not serving this commit yet (attempt $attempt of 12)."
+            sleep 15
+          done
+          echo "::error::Railway built the commit, but playbookbp.com did not pass the smoke check within three minutes."
+          exit 1
