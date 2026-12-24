@@ -36,15 +36,20 @@ async function screenScan(){
     .select('id,athlete_id,metric_key,value,unit,measured_on,source,created_at,note')
     .eq('athlete_id', a.id).in('source', ['photo','video','guided']);
   if(hasScanRecords) rowQuery=rowQuery.is('scan_assessment_id',null);
-  const [{ data: recent },{ data: heightRows }] = await Promise.all([rowQuery
+  const [{ data: recent, error: recentError },{ data: heightRows, error: heightError }] = await Promise.all([rowQuery
     // Order fully before taking six. measured_on is a DATE and one body scan writes
     // twenty-five rows sharing it, so ordering by date alone left the database to choose
     // which six appeared and the list changed between visits with no new data. created_at
     // breaks the tie by what was recorded last; id makes the order total.
     .order('measured_on', { ascending:false }).order('created_at', { ascending:false }).order('id', { ascending:false })
     .limit(80),
-    sb.from('measurements').select('value,unit,measured_on').eq('athlete_id',a.id).eq('metric_key','height').eq('unit','in').order('measured_on',{ascending:false}).limit(1),
+    sb.from('measurements').select('value,unit,measured_on').eq('athlete_id',a.id).eq('metric_key','height').eq('unit','in').order('measured_on',{ascending:false}).order('created_at',{ascending:false}).limit(1),
   ]);
+  // A failed read used to look like an empty one: "Add a measured height in Growth before scanning" for a
+  // child whose height is on file, and "Nothing yet" under Recent scans. Throwing lets the screen offer Retry.
+  // (A failed read of body_scan_assessments above still falls back to the older grouping, because that error is
+  // also how a database without the table answers. These two reads are the ones that say whether anything loads.)
+  if(recentError || heightError) throw (recentError || heightError);
   const scanSessions=(hasScanRecords?assessments||[]:[]).map(s=>({ key:s.id, on:s.measured_on, at:s.captured_at, assessment:s }));
   const rowSessions=scanHistorySessions(recent).map(s=>({ ...s, at:s.record?.captured_at||s.on }));
   const recentSessions=[...scanSessions, ...rowSessions]
@@ -169,7 +174,7 @@ async function screenScan(){
         toast('Could not delete that scan'); btn.disabled=false; return;
       }
       toast('Scan deleted');
-      renderApp('scan');
+      showSaved('scan',btn.isConnected===false);
     };
   });
 }

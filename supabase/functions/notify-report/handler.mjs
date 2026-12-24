@@ -4,8 +4,15 @@
 // in Account & settings → Team Connect safety until an admin happened to open it. App Review is told reports are
 // reviewed within 24 hours, which only holds if someone hears about each one. Two callers, one code path: the
 // insert trigger in supabase/migrations/20261007120000_report_support_alert.sql posts the new report's id, and a
-// cron job posts {} every 15 minutes to send anything the trigger's request missed. A report is alerted exactly once:
-// support_alerted_at is stamped only after Resend accepts the email, so a failed send is retried by the next sweep.
+// cron job posts {} every 15 minutes to send anything the trigger's request missed. The email goes first and
+// support_alerted_at is stamped only after Resend accepts it, so a failed send is retried by the next sweep and a
+// report is never marked as told when nobody was.
+//
+// The price of that order is a repeat: if the stamp cannot be written, the next sweep emails the same report again.
+// Stamping first would end the repeats, but then a send that failed, or a run that died in between, would leave a
+// child-safety report marked as handled with no email sent, and that is the worse mistake. So the order stays, and a
+// stamp that fails is logged and stops the run: one email goes out unrecorded, not one for every report in the batch
+// every 15 minutes (the result of that write went unchecked until 2026-12-23).
 //
 // The logic lives here, apart from the Deno entry point, so it runs under Node's test runner
 // (tests/notify-report-function.test.cjs). Called by the database, never by a person.
@@ -49,7 +56,7 @@ export function reportEmail({ report, update, athleteName, senderName }) {
   return { subject, html };
 }
 
-export function createNotifyReportHandler({ db, fetchImpl = globalThis.fetch, env = {}, now = () => new Date() } = {}) {
+export function createNotifyReportHandler({ db, fetchImpl = globalThis.fetch, env = {}, now = () => new Date(), log = (...args) => console.error(...args) } = {}) {
   if (!db || typeof fetchImpl !== 'function') throw new TypeError('createNotifyReportHandler needs db and fetchImpl');
 
   return async function handle(req) {
@@ -99,8 +106,21 @@ export function createNotifyReportHandler({ db, fetchImpl = globalThis.fetch, en
           tally.failures.push({ report_id: report.id, status: response.status });
           continue;
         }
-        await db.from('coach_update_reports').update({ support_alerted_at: now().toISOString() }).eq('id', report.id);
+        let stampError = null;
+        try {
+          ({ error: stampError } = await db.from('coach_update_reports').update({ support_alerted_at: now().toISOString() }).eq('id', report.id));
+        } catch (error) {
+          stampError = error;
+        }
         tally.sent++;
+        if (stampError) {
+          // The email is out but the report still reads as unalerted. Whatever stopped this write would most likely
+          // stop the next one too, and every further report would then be emailed with nothing to show for it, so
+          // the run ends here. The next sweep starts again from the oldest report still unstamped.
+          log('notify-report: support was emailed about report ' + report.id + ' but support_alerted_at could not be written. '
+            + 'The run stopped there; the next sweep will email that report again.', stampError);
+          return json({ ...tally, ok: false, error: 'alert_not_recorded', report_id: report.id }, 500);
+        }
       }
       return json(tally, tally.failures.length && !tally.sent ? 502 : 200);
     } catch {

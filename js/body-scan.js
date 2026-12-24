@@ -177,7 +177,18 @@ function scanAllowed(subject, consent){
 //   stale    — the release wording moved on and this consent predates it
 //   engine   — consent to on-device measurement is not consent to send a child's
 //              photograph to a third party, and vice versa
-async function loadScanConsent(athleteId, engineId){
+//
+// `policyVersion` is the wording the caller's own release screen records. It defaults to the
+// body scan's. The jump, speed and sprint captures record their own versions, and this lookup
+// used to match the body scan's only, so it could never find the release those screens had
+// just written: the release was asked for on every visit and every capture ended in "This
+// capture was stopped".
+//
+// `check`, when a caller passes one, is marked `failed` if the read itself failed. A failed
+// read used to come back as a plain null, the same answer as "no release on file", and callers
+// showed it as a withdrawal and threw the photos or video away. It is still null and it is
+// never consent: the caller measures nothing and asks the person to try again.
+async function loadScanConsent(athleteId, engineId, policyVersion, check){
   if(!athleteId) return null;
   try{
     const { data, error } = await sb.from('biometric_consents')
@@ -185,29 +196,32 @@ async function loadScanConsent(athleteId, engineId){
       .eq('athlete_id', athleteId)
       .is('revoked_at', null)
       .gte('retention_until', todayISO())
-      .eq('policy_version', SCAN_POLICY_VERSION)
+      .eq('policy_version', policyVersion || SCAN_POLICY_VERSION)
       .eq('scan_engine', engineId || 'none')
       .order('granted_at', { ascending: false })
       .limit(1);
-    if(error){ console.error(error); return null; }
+    if(error){ console.error(error); if(check) check.failed = true; return null; }
     return (data && data[0]) || null;
-  }catch(e){ console.error(e); return null; }
+  }catch(e){ console.error(e); if(check) check.failed = true; return null; }
 }
 
 // The scan measures proportions; a measured height turns them into lengths. Without one
 // there is nothing to scale against, so this is a hard prerequisite rather than a
 // nice-to-have — and it is deliberately the athlete's OWN most recent height, never a
 // default for their age, because a default would silently make every child average.
-async function latestHeightIn(athleteId){
+async function latestHeightIn(athleteId, check){
   try{
-    const { data } = await sb.from('measurements')
+    const { data, error } = await sb.from('measurements')
       .select('value, measured_on, source')
       .eq('athlete_id', athleteId).eq('metric_key', 'height').eq('unit','in')
-      .order('measured_on', { ascending: false }).limit(1);
+      // A height corrected the same day is entered twice. Every length in the scan is scaled by this one number, so it
+      // has to be the later entry, and not whichever of the two the database happened to return.
+      .order('measured_on', { ascending: false }).order('created_at', { ascending: false }).limit(1);
+    if(error) throw error;
     if(!data || !data[0]) return null;
     const v = Number(data[0].value);
     return isFinite(v) && v > 0 ? { value: v, on: data[0].measured_on, measured_on:data[0].measured_on, source:data[0].source } : null;
-  }catch(e){ console.error(e); return null; }
+  }catch(e){ console.error(e); if(check) check.heightFailed = true; return null; }
 }
 
 
@@ -304,24 +318,36 @@ async function openBodyScan(subject){
   BS.frames = {}; BS.consent = false; BS.consentId = null; BS.heightIn = null; BS.surfaceRequested = false;
   if(!BS.subject || !BS.subject.id) return;
 
+  // bsBlocked() escapes what it is given. The name was escaped here as well, so a child called
+  // O'Neil read "O&#39;Neil" on these two screens.
   if(!state.canEdit) return bsBlocked('Only a parent or co-parent can start a scan.',
-    `You have view access to ${esc(BS.subject.first_name || 'this athlete')}, which does not include this.`);
+    `You have view access to ${BS.subject.first_name || 'this athlete'}, which does not include this.`);
 
   const p = bodyProvider();
   if(!p) return bsNoProviderUp();
 
   const bg = sheet(H`<div class="center-screen" style="min-height:24dvh">
     <span class="spinner" role="status" aria-label="Loading"></span><div>Checking…</div></div>`);
+  const check = {};
   const [consent, height] = await Promise.all([
-    loadScanConsent(BS.subject.id, p.id),
-    latestHeightIn(BS.subject.id),
+    loadScanConsent(BS.subject.id, p.id, SCAN_POLICY_VERSION, check),
+    latestHeightIn(BS.subject.id, check),
   ]);
+  if(bg.isConnected===false) return;   // closed while it checked, so the next step does not open by itself
   bg.remove();
 
   const gate = scanAllowed(BS.subject, consent);
   if(!gate.ok && gate.needsDob) return bsBlocked('We need a date of birth first.',
-    `Add ${esc(BS.subject.first_name || 'their')} date of birth in Edit, then come back — `
+    `Add ${BS.subject.first_name || 'their'} date of birth in Edit, then come back — `
     + 'it decides which release applies and it is part of the record.');
+
+  // The permission read failed, which is not the same as no release on file. This used to fall
+  // through to the release screen and ask a family that had already agreed to agree again.
+  if(check.failed) return bsBlocked('Could not check the scan permission.',
+    'Check your connection, then try again. Nothing was measured.');
+  // Nor is a height that could not be read the same as none. This asked for one that was already there.
+  if(check.heightFailed) return bsBlocked('Could not read the last height.',
+    'Check your connection, then try again. Nothing was measured.');
 
   // A scan measures proportions. Without a real height there is nothing to scale them
   // against, and the honest move is to say so rather than to invent a starting point.
@@ -541,10 +567,12 @@ async function bsPrepareEngine(){
     <span class="spinner" role="status" aria-label="Loading"></span><div>Getting the camera ready…</div></div>`);
   try{
     await loadPoseLandmarker();
+    if(bg.isConnected===false) return;
     bg.remove();
     bsSetup();
   }catch(e){
     console.error('pose model failed to load', e);
+    if(bg.isConnected===false) return;
     bg.remove();
     bsEngineUnavailable();
   }
@@ -601,7 +629,7 @@ function bsDots(i){
 function bsCapture(i){
   const pose = SCAN_POSES[i];
   const frameSet=BS.frames,subjectId=BS.subject?.id,actorId=state.user?.id,provider=bodyProvider();
-  let fileRequest=0,alive=true,preserve=false,camera=null,importAbort=null;
+  let fileRequest=0,alive=true,preserve=false,camera=null,importAbort=null,unchecked=false;
   const bg = sheet(H`
     <div class="lg-head">
       <button class="iconbtn" id="bsBack" aria-label="Back">${i ? '←' : '✕'}</button>
@@ -640,7 +668,9 @@ function bsCapture(i){
     importAbort?.abort();const controller=heic?new AbortController():null;importAbort=controller;
     const guard=heic?setInterval(()=>{if(!current())bg.remove();},200):null;
     try{
-      if(heic){const consent=await loadScanConsent(subjectId,provider?.id);if(request!==fileRequest)return;if(!current()||consent?.id!==BS.consentId){bg.remove();return;}}
+      // A failed permission read used to close this sheet without a word and discard every photo taken so far, as if
+      // the release had been withdrawn. The photo is not imported; the sheet and the earlier photos stay.
+      if(heic){const check={},consent=await loadScanConsent(subjectId,provider?.id,SCAN_POLICY_VERSION,check);if(request!==fileRequest)return;if(check.failed&&current()){bg.querySelector('#bsErr').textContent='Could not check the scan permission, so this photo was not used. Check your connection, then choose it again.';return;}if(!current()||consent?.id!==BS.consentId){bg.remove();return;}}
       const converted=await convertCapturePhoto(f,{signal:controller?.signal,onProgress:message=>{if(current())bg.querySelector('#bsCameraStatus').textContent=message;}});
       if(request!==fileRequest||!current())return;
       const small=await shrinkFrame(converted);
@@ -655,8 +685,11 @@ function bsCapture(i){
   cameraButton.onclick=async()=>{
     if(!current()){bg.remove();return;}
     if(camera?.isReady()||camera?.isStarting()){camera.stop();camera=null;return;}
+    // A failed permission read still closes the camera and takes no photo, but the camera's own line for that is
+    // "Scan permission changed", which was not true. `unchecked` swaps in a line that says what happened.
+    unchecked=false;
     camera=createScanCamera({video,isCurrent:current,
-      authorize:async()=>{const consent=await loadScanConsent(subjectId,bodyProvider()?.id);return current()&&consent?.id===BS.consentId;},
+      authorize:async()=>{const check={},consent=await loadScanConsent(subjectId,bodyProvider()?.id,SCAN_POLICY_VERSION,check);unchecked=!!check.failed;return current()&&consent?.id===BS.consentId;},
       onState:({state:phase,message})=>{
         if(!alive)return;
         const live=phase==='ready'||phase==='capturing';
@@ -664,7 +697,7 @@ function bsCapture(i){
         cameraButton.textContent=phase==='starting'?'Cancel camera request':live?'Close camera':'Open live camera';
         cameraButton.disabled=phase==='capturing';
         shutter.disabled=phase==='starting'||phase==='capturing';
-        bg.querySelector('#bsCameraStatus').textContent=message;
+        bg.querySelector('#bsCameraStatus').textContent=phase==='stopped'&&unchecked?'Could not check the scan permission. Check your connection, then open the camera again.':message;
       }});
     await camera.start();
   };
@@ -717,8 +750,12 @@ async function bsReview(i, file){
   };
   try{
     // Review also runs the pose model, so refresh the release before that processing.
-    const live=await loadScanConsent(subjectId,p?.id);
+    const consentCheck={};
+    const live=await loadScanConsent(subjectId,p?.id,SCAN_POLICY_VERSION,consentCheck);
     if(!current()){bg.remove();return;}
+    // A failed read is not a withdrawal. It used to discard every photo taken so far and say the permission had
+    // changed. This photo is not checked or accepted; Retake tries again and the earlier photos are kept.
+    if(consentCheck.failed){bg.querySelector('#bsPhotoCheck').textContent='Could not check the scan permission, so this photo has not been checked or accepted. Check your connection, then tap Retake to try again.';return;}
     if(!live || live.id!==BS.consentId){bg.remove();bsRefuse({msg:'Scan permission changed. The photos were discarded.'});return;}
     const duplicate=await duplicatePhotoView(file,frameSet,pose.key);
     if(!current()){bg.remove();return;}
@@ -759,6 +796,31 @@ async function bsReviewSurface(options){
   return reviewSurface(options);
 }
 
+// The release could not be read, which says nothing about whether it was withdrawn. No result
+// is shown or saved (when this follows the optional 3D step, the lengths that were worked out
+// are dropped). The photos stay in memory only while this sheet is open: Try again starts the
+// measuring again from the check, and closing it any other way discards them like every other
+// way out of a scan.
+function bsConsentUnchecked(frameSet, actorId){
+  let again = false;
+  const bg = sheet(H`<h3>Could not check the scan permission</h3>
+    <p style="font-size:14.5px;line-height:1.6;margin:8px 0 0">No measurement was kept and nothing was saved. Check
+      your connection, then try again. The photos are still on this phone and have not been uploaded.</p>
+    <div class="row2" style="margin-top:16px">
+      <button class="btn ghost" id="bsUncheckedNo">Not now</button>
+      <button class="btn amber" id="bsUncheckedAgain">Try again</button>
+    </div>`);
+  const remove = bg.remove.bind(bg);
+  bg.remove = () => { if(!again && BS.frames===frameSet) bsDiscard(); remove(); };
+  bg.querySelector('#bsUncheckedNo').onclick = () => bg.remove();
+  bg.querySelector('#bsUncheckedAgain').onclick = () => {
+    // Only the same person with the same photos carries on; anything else closes and discards.
+    again = BS.frames===frameSet && state.user?.id===actorId && !!BS.consent;
+    bg.remove();
+    if(again) bsRun();
+  };
+}
+
 async function bsRun(){
   const p = bodyProvider();
   const subject = { ...BS.subject };
@@ -783,7 +845,15 @@ async function bsRun(){
   // withdrawn the release from another phone, and a flag captured a minute ago would
   // not know. This is the last moment before a child's frames are measured, so it is
   // the one that has to be true rather than remembered.
-  const live = await loadScanConsent(subject.id, p && p.id);
+  const check = {};
+  const live = await loadScanConsent(subject.id, p && p.id, SCAN_POLICY_VERSION, check);
+  // A failed read is not a withdrawal. It used to discard all four photos and say the permission
+  // was no longer active. Nothing is measured, and the photos are kept while the person is asked
+  // to try the check again.
+  if(check.failed && p && current()){ closeLoading(); return bsConsentUnchecked(frameSet, actorId); }
+  // Closed by the person themself, with ✕, Esc or Back, while the permission was being checked. The photos went with the
+  // sheet. They were told that somebody had withdrawn the scan permission, which nobody had.
+  if(cancelled) return;
   const gate = scanAllowed(subject, live);
   if(!p || !gate.ok || !current()){
     if(BS.frames===frameSet) bsDiscard(); bg.remove();
@@ -806,13 +876,17 @@ async function bsRun(){
   const processingMs=clock()-processingStarted;
 
   if(!failure&&result?.metrics&&Object.keys(result.metrics).length&&wantsSurface&&current()){
+    let unchecked=false;
     try{
       say('Preparing the optional 3D review…');
       result.surface=await bsReviewSurface({frames:frameSnapshot,heightM:heightReference.value*.0254,
         mount:html=>{closeLoading();return sheet(html);},isCurrent:current,
-        authorize:async()=>{const consent=await loadScanConsent(subject.id,p.id);return consent?.id===live.id&&current();}});
+        authorize:async()=>{const recheck={},consent=await loadScanConsent(subject.id,p.id,SCAN_POLICY_VERSION,recheck);unchecked=!!recheck.failed;return consent?.id===live.id&&current();}});
       if(!result.surface)result.surfaceNotice='3D preview skipped. Only length estimates were produced.';
     }catch(error){
+      // A failed permission read stops the 3D step the same way a withdrawal does, and the whole scan used to vanish
+      // without a word. Nothing is shown or saved; the photos are kept and the person is asked to try the check again.
+      if(error.name==='AbortError'&&unchecked&&current()){closeLoading();return bsConsentUnchecked(frameSet,actorId);}
       if(error.name==='AbortError'){cancelled=true;}
       else result.surfaceNotice='The optional 3D preview could not finish. The length estimates are available; no surface was saved.';
     }
@@ -1077,15 +1151,17 @@ async function bsAppendMaturity(bg,subject){
   const host = bg.querySelector('#bsMaturity');
   if(!host || typeof maturityReport !== 'function' || typeof growthCard !== 'function') return;
   try{
-    const [{ data: ath }, { data: heightRows }, { data: sportRow }] = await Promise.all([
+    const reads = await Promise.all([
       sb.from('athletes').select('sex_at_birth,mother_height_in,father_height_in,birthdate')
         .eq('id', subject.id).maybeSingle(),
       sb.from('measurements').select('metric_key,value,measured_on')
         .eq('athlete_id', subject.id).eq('metric_key', 'height').eq('unit','in')
-        .order('measured_on', { ascending:false }).limit(60),
+        .order('measured_on', { ascending:false }).order('created_at', { ascending:false }).limit(60),
       sb.from('athlete_sports').select('sport_key,age_cutoff_md')
         .eq('athlete_id', subject.id).eq('is_primary', true).maybeSingle(),
     ]);
+    const failed = reads.find(r => r.error); if(failed) throw failed.error;   // not a card drawn from part of it
+    const [ath, heightRows, sportRow] = reads.map(r => r.data);
     if(!ath || !document.body.contains(host)) return;
     const mat = maturityReport({ ...ath, birthdate: ath.birthdate || subject.birthdate },
                                heightRows || [], sportRow || null);

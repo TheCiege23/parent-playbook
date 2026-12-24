@@ -781,8 +781,16 @@ function weeksSince(iso){
 // weight into a training decision, and this app will not compute a body-composition
 // judgement about somebody's 6-year-old. Weight is recorded for the growth chart only.
 const GROWTH_FAST_IN_PER_YEAR = 3.0;   // typical pre-spurt growth runs ~2–2.4 in/yr
-const GROWTH_MIN_DAYS   = 60;          // shorter windows are mostly measurement error
+// Shorter windows are mostly measurement error. It was 60 days, where one half-inch step reads as 3 inches a year: a child
+// growing the usual two and a quarter, and measured every few days, was "growing fast right now" on the Week nearly half
+// of the time, while Growth worked out the ordinary figure from the same readings. Growth needs 120 days (MIN_SPAN_DAYS,
+// js/maturity.js). This needs four full months, because it changes the week: one inch over 120 days works out at 3.04 a
+// year, so a child measured once a month to the half inch was still over the line a third of the time.
+const GROWTH_MIN_DAYS   = 122;
 const GROWTH_STALE_DAYS = 180;         // an old reading says nothing about today
+// How many heights the week reads. It was twelve, which for somebody who measures twice a week is six weeks: no reading
+// was far enough back to compare with, and the child who is watched most closely was the one never seen to be growing.
+const HEIGHTS_READ = 120;
 
 // One calendar week's roster, season and generated plan, from the Monday weekStart to the Sunday weekEnd. The Week
 // screen builds this week with it and Google Calendar sync (js/calendar-sync.js) builds the weeks ahead with it, so a
@@ -824,7 +832,10 @@ function growthSignal(rows){
     .filter(r=>r && r.metric_key==='height' && r.value!=null && r.measured_on)
     .map(r=>({ v:Number(r.value), on:String(r.measured_on).slice(0,10) }))
     .filter(r=>Number.isFinite(r.v))
-    .sort((a,b)=>a.on<b.on?1:-1);            // newest first
+    // Newest first. Two of one day are equal here, so they stay as they were handed over, the later entry first. This
+    // answered -1 for them, which turned them round: a slip of 95 inches for 59 went on being read as a growth spurt of
+    // 58 inches a year after the parent had put it right, and a slip the other way hid a real one.
+    .sort((a,b)=>a.on<b.on?1:a.on>b.on?-1:0);
   if(hs.length<2) return null;
   const latest=hs[0];
   if(dayGap(isoDay(new Date()), latest.on) > GROWTH_STALE_DAYS) return null;
@@ -1474,32 +1485,58 @@ function mondayOf(d){
   return x;
 }
 
+// A change to a day has been saved. The activity that was open is finished with. Left in place, the browser's Back button
+// returned to it as it was before the tap: still offering "Mark done" for something just marked done. Another one,
+// opened while this was saving, is left alone, and so is the page the parent has gone on to.
+// A change made in a sheet over an activity finishes with that activity too, whether or not the sheet was still up: the
+// page behind it went on offering the session that had just been taken off.
+function weekChanged(ctx, btn){
+  const left=btn.isConnected===false, bg=btn.closest('.modal-bg'), open=state.activity;
+  const same=!!(open && open.ctx && open.ctx.date===ctx.date);
+  if(bg && !left) bg.remove();
+  if(!left || same) state.activity=null;
+  return showSaved('week', left && !(bg && same && state.shownTab==='activity'));
+}
+
+// A day ticked or unticked straight to the server is newer than anything still waiting on the phone about that same
+// session. Sent later, the older one was put over it: ticked at the field with no signal, unticked at home, and ticked
+// again by itself when the phone sent what it had kept.
+function tickDirectly(athleteId, ctx, send){
+  if(typeof owGameGuard!=='function') return send();
+  const tick=owTickKey(athleteId, ctx.date, ctx.title);
+  return owGameGuard(tick, async()=>{ const r=await send(); if(!r.error) await owForget(op=>owKey(op)===tick); return r; });
+}
 async function markSessionDone(ctx, btn){
   if(!ctx||!ctx.date) return;
   if(ctx.date>todayISO()){ toast('You can mark this done on that day.'); return; }
   // The same two functions are now called from a sheet button, today's card, AND the
   // round tick on a day row. Restore whatever label was actually there on failure —
   // hardcoding "Mark done" turned a failed tick into a button reading "Mark done".
-  const was=btn.innerHTML;
+  const was=btn.innerHTML, athleteId=state.active.id;
   btn.innerHTML='<span class="spinner" role="status" aria-label="Loading"></span>'; btn.disabled=true;
   // Offline: queue it and move on. A parent standing on a field with one bar should
   // not lose the tick, and should not be told to try again later.
   if(!navigator.onLine && typeof owQueue==='function'){
-    await owQueue({ kind_op:'session_done', athlete_id:state.active.id, done_on:ctx.date,
+    const kept=await owQueue({ kind_op:'session_done', athlete_id:athleteId, done_on:ctx.date,
       title:ctx.title, kind:ctx.kind||null, week_index:(ctx.week==null?null:ctx.week),
       created_by:state.user.id });
+    // The phone can refuse to keep it (storage full, a private window). This said "Saved" anyway and drew the
+    // tick, and the tick was gone the next time the app opened.
+    if(kept===false){ toast('Could not save that with no signal. Try again when you\'re back online.'); btn.innerHTML=was; btn.disabled=false; return; }
     toast('Saved — will sync when you\'re back online');
-    const bg0=btn.closest('.modal-bg'); if(bg0) bg0.remove();
-    return renderApp('week');
+    // The Week cannot be read again with no signal, and this redraw used to draw the failed
+    // reads: an empty week with no ticks, the one just made included. The tick is written into
+    // the reads the Week kept (weekNoteTick, js/screen-week.js), and the redraw is drawn from those.
+    if(typeof weekNoteTick==='function') weekNoteTick(athleteId, ctx.date, ctx.title, true);
+    return weekChanged(ctx, btn);
   }
-  const { error }=await sb.from('sessions').upsert({
-    athlete_id:state.active.id, done_on:ctx.date, title:ctx.title,
+  const { error }=await tickDirectly(athleteId, ctx, ()=>sb.from('sessions').upsert({
+    athlete_id:athleteId, done_on:ctx.date, title:ctx.title,
     kind:ctx.kind||null, week_index:(ctx.week==null?null:ctx.week), created_by:state.user.id,
-  },{ onConflict:'athlete_id,done_on,title' });
+  },{ onConflict:'athlete_id,done_on,title' }));
   if(error){ console.error(error); reportError(error,'week:markDone'); toast('Could not save'); btn.innerHTML=was; btn.disabled=false; return; }
   toast('Nice work 💪');
-  const bg=btn.closest('.modal-bg'); if(bg) bg.remove();
-  renderApp('week');
+  weekChanged(ctx, btn);
 }
 // Rain day / cancelled practice. Frees that day's load so the plan can offer something
 // at home instead — or keep it as rest if the week is already full.
@@ -1516,25 +1553,25 @@ async function markCancelled(ctx, btn, on){
   }
   if(error){ console.error(error); toast('Could not save'); btn.disabled=false; btn.textContent=on?'Mark cancelled':'It happened after all'; return; }
   toast(on?'Marked cancelled — plan updated':'Back on the schedule');
-  const bg=btn.closest('.modal-bg'); if(bg) bg.remove();
-  renderApp('week');
+  weekChanged(ctx, btn);
 }
 
 async function undoSessionDone(ctx, btn){
-  const was=btn.innerHTML;
+  const was=btn.innerHTML, athleteId=state.active.id;
   btn.innerHTML='<span class="spinner" role="status" aria-label="Loading"></span>'; btn.disabled=true;
   if(!navigator.onLine && typeof owQueue==='function'){
-    await owQueue({ kind_op:'session_undo', athlete_id:state.active.id,
+    const kept=await owQueue({ kind_op:'session_undo', athlete_id:athleteId,
       done_on:ctx.date, title:ctx.title });
+    if(kept===false){ toast('Could not save that with no signal. Try again when you\'re back online.'); btn.innerHTML=was; btn.disabled=false; return; }
     toast('Saved — will sync when you\'re back online');
-    const bg0=btn.closest('.modal-bg'); if(bg0) bg0.remove();
-    return renderApp('week');
+    // As in markSessionDone: take the tick out of the reads the Week kept, then redraw from them.
+    if(typeof weekNoteTick==='function') weekNoteTick(athleteId, ctx.date, ctx.title, false);
+    return weekChanged(ctx, btn);
   }
-  const { error }=await sb.from('sessions').delete()
-    .eq('athlete_id',state.active.id).eq('done_on',ctx.date).eq('title',ctx.title);
+  const { error }=await tickDirectly(athleteId, ctx, ()=>sb.from('sessions').delete()
+    .eq('athlete_id',athleteId).eq('done_on',ctx.date).eq('title',ctx.title));
   if(error){ console.error(error); reportError(error,'week:undoDone'); toast('Could not undo'); btn.innerHTML=was; btn.disabled=false; return; }
-  const bg=btn.closest('.modal-bg'); if(bg) bg.remove();
-  renderApp('week');
+  weekChanged(ctx, btn);
 }
 
 // openActivity moved to js/screen-activity.js — it is a route now, not a sheet.

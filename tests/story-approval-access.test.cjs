@@ -1,9 +1,9 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const {fakeSupabase}=require('./support/fake-supabase.cjs');
+const {fakeSupabase}=require('./support/fake-supabase.cjs'),{extract}=require('./support/stand-in-page.cjs');
 function context(extra={}){
   const state={user:{id:'parent'},active:{id:'athlete',first_name:'QA'},canEdit:true,role:'owner'};
   const ctx={state,console:{error(){}},Date,Error,document:{getElementById:()=>null},...extra};
-  vm.createContext(ctx);vm.runInContext(fs.readFileSync('js/sheets.js','utf8'),ctx);vm.runInContext(fs.readFileSync('js/story-tools.js','utf8'),ctx);if(extra.sheet)ctx.sheet=extra.sheet;return ctx;
+  vm.createContext(ctx);vm.runInContext(fs.readFileSync('js/sheets.js','utf8'),ctx);vm.runInContext(fs.readFileSync('js/story-tools.js','utf8'),ctx);vm.runInContext(extract(fs.readFileSync('js/shell.js','utf8'),'function showSaved(tab, left){'),ctx);if(extra.sheet)ctx.sheet=extra.sheet;return ctx;
 }
 function revokeSetup(errors={}){
   const grant={id:'grant',athlete_id:'athlete',guardian_id:'coach',role:'coach',revoked_at:null};

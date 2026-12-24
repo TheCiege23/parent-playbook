@@ -114,7 +114,7 @@ test('it is the parent\'s own: never tied to the active child, reachable from Ac
   const shell = read('js/shell.js');
   assert.match(shell, /const APP_TABS=\[[^\]]*'adult'[^\]]*\];/);
   assert.match(shell, /if\(tab==='adult' && adultTrainingOff\(\)\) return;/);
-  assert.match(shell, /if\(state\.role==='coach' && tab!=='adult'\) return renderCoachView\(\);/);
+  assert.match(shell, /if\(state\.role==='coach' && tab!=='adult'\) return wholePage\('week', fromPop, renderCoachView\);/);
   assert.match(shell, /else if\(tab==='adult'\) await screenAdult\(\);/);
   assert.match(shell, /if\(active==='account'\|\|active==='adult'\) active='profile';/);
 

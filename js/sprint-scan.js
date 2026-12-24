@@ -49,8 +49,10 @@ async function openSprintScan(subject){
   SPT.distance = null; SPT.videoBlob = null;
   if(!SPT.subject || !SPT.subject.id) return;
 
+  // sptBlocked() escapes what it is given. The name was escaped here as well, so a child called
+  // O'Neil read "O&#39;Neil" on this screen.
   if(!state.canEdit) return sptBlocked('Only a parent or co-parent can start this.',
-    `You have view access to ${esc(SPT.subject.first_name || 'this athlete')}, which does not include this.`);
+    `You have view access to ${SPT.subject.first_name || 'this athlete'}, which does not include this.`);
 
   sptPickDistance();
 }
@@ -156,7 +158,8 @@ function sptTimer(){
   btn.onclick = () => {
     if(startPerf == null){
       startPerf = performance.now();
-      label.textContent = `Tap when ${esc(SPT.subject.first_name || 'they')} crosses the line`;
+      // textContent shows its text as written, so escaping the name here printed the entities: O'Neil read "O&#39;Neil".
+      label.textContent = `Tap when ${SPT.subject.first_name || 'they'} crosses the line`;
       btn.classList.add('recording');
       raf = requestAnimationFrame(tick);
       return;
@@ -303,15 +306,24 @@ async function sptvOpen(){
   SPTV.videoBlob = null; SPTV.startPoint = null; SPTV.finishPoint = null;
 
   const age = SPTV.subject.birthdate ? ageFrom(SPTV.subject.birthdate) : null;
+  // sptBlocked() escapes what it is given, so the name is passed as it is (it was escaped twice).
   if(age == null) return sptBlocked('We need a date of birth first.',
-    `Add ${esc(SPTV.subject.first_name || 'their')} date of birth in Edit, then come back — it decides which
+    `Add ${SPTV.subject.first_name || 'their'} date of birth in Edit, then come back — it decides which
      release applies.`);
 
   const bg = sheet(H`<div class="center-screen" style="min-height:24dvh">
     <span class="spinner" role="status" aria-label="Loading"></span><div>Checking…</div></div>`);
-  const consent = await loadScanConsent(SPTV.subject.id, SPRINT_ENGINE_ID);
+  // The release is looked up under this capture's own wording. Without that the lookup asked for the
+  // body scan's wording and never found the release this screen records (see loadScanConsent).
+  const check = {};
+  const consent = await loadScanConsent(SPTV.subject.id, SPRINT_ENGINE_ID, SPRINT_POLICY_VERSION, check);
+  if(bg.isConnected===false) return;   // closed while it checked, so the next step does not open by itself
   bg.remove();
 
+  // The read failed, which is not the same as no release on file. Showing the release again here
+  // asked a family that had already agreed to agree a second time.
+  if(check.failed) return sptBlocked('Could not check the permission.',
+    'Check your connection, then try again. Nothing was recorded.');
   if(consent){ SPTV.consent = true; SPTV.consentId = consent.id; return sptvSetup(); }
   sptvConsent(age);
 }
@@ -540,16 +552,32 @@ const SPRINT_FAIL = {
 };
 
 async function sptvRun(){
+  const video = SPTV.videoBlob;
   const bg = sheet(H`<div class="center-screen" style="min-height:30dvh">
     <span class="spinner" role="status" aria-label="Loading"></span><div id="sptvProg">Getting the camera ready…</div></div>`);
   const say = t => { const el = bg.querySelector('#sptvProg'); if(el) el.textContent = t; };
+  // Closing this sheet is a way out of the capture like every other: the video and both marks are discarded, and no
+  // result opens by itself when the reading is done. A recording made since is left alone.
+  const closed = () => { if(bg.isConnected!==false) return false; if(SPTV.videoBlob===video) sptvDiscard(); return true; };
 
   try{ await loadVideoPoseLandmarker(say); }
-  catch(e){ console.error('sprint pose model failed to load', e); bg.remove(); return sptvFailed(null); }
+  catch(e){
+    // The screen this leads to says the video has been discarded, so it has to be. It used to stay in memory, with
+    // both marks, until the next recording replaced it.
+    console.error('sprint pose model failed to load', e); if(closed()) return;
+    sptvDiscard(); bg.remove(); return sptvFailed(null);
+  }
+  if(closed()) return;
 
   // Second consent check, re-read from the database — same reason as every other
   // engine: a co-parent can revoke from another device mid-capture.
-  const live = await loadScanConsent(SPTV.subject.id, SPRINT_ENGINE_ID);
+  const check = {};
+  const live = await loadScanConsent(SPTV.subject.id, SPRINT_ENGINE_ID, SPRINT_POLICY_VERSION, check);
+  if(closed()) return;
+  // A failed read is not a withdrawal. It used to throw the video and both marks away and say the
+  // permission was no longer active. Nothing is measured, and they are kept so the check can be
+  // tried again.
+  if(check.failed && SPTV.consent){ bg.remove(); return sptvUnchecked(); }
   if(!live || !SPTV.consent){ sptvDiscard(); bg.remove(); return sptvRefuse(); }
 
   let result = null, failure = null;
@@ -559,11 +587,30 @@ async function sptvRun(){
       distanceYards: SPT.distance.yards, onProgress: say,
     });
   }catch(err){ console.error(err); failure = err; }
+  if(closed()) return;
 
   sptvDiscard();
   bg.remove();
   if(failure || !result) return sptvFailed(failure);
   sptvResult(result);
+}
+
+// The release could not be read, which says nothing about whether it was withdrawn. Nothing has
+// been measured or saved. Try again repeats the check with the same video and marks; closing
+// this any other way discards them, like every other way out of a capture.
+function sptvUnchecked(){
+  let again = false;
+  const bg = sheet(H`<h3>Could not check the permission</h3>
+    <p style="font-size:14.5px;line-height:1.6;margin:8px 0 0">Nothing was measured and nothing was saved. Check
+      your connection, then try again. The video is still on this phone and has not been uploaded.</p>
+    <div class="row2" style="margin-top:16px">
+      <button class="btn ghost" id="sptvUncheckedNo">Not now</button>
+      <button class="btn amber" id="sptvUncheckedAgain">Try again</button>
+    </div>`);
+  const remove = bg.remove.bind(bg);
+  bg.remove = () => { if(!again) sptvDiscard(); remove(); };
+  bg.querySelector('#sptvUncheckedNo').onclick = () => bg.remove();
+  bg.querySelector('#sptvUncheckedAgain').onclick = () => { again = true; bg.remove(); sptvRun(); };
 }
 
 function sptvRefuse(){
@@ -597,7 +644,10 @@ function sptvFailed(err){
       <button class="btn amber" id="sptvFRetry">Try again</button>
     </div>`);
   bg.querySelector('#sptvFClose').onclick = () => bg.remove();
-  bg.querySelector('#sptvFRetry').onclick = () => { bg.remove(); sptvSetup(); };
+  // Through sptvOpen(), not straight to the course setup. Every failure discards the video and, with it, the note
+  // that the permission had been read, so a second recording made from here was always refused as "no longer
+  // active". Opening again reads the permission again, as the jump and speed captures do when they are retried.
+  bg.querySelector('#sptvFRetry').onclick = () => { bg.remove(); sptvOpen(); };
 }
 
 function sptvResult(result){

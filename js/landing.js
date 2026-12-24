@@ -16,23 +16,61 @@
 
   // ---- boot the app ----
   var booted = false;
+  var wired = false;                  // this page has been seen, so Back can come to it
+  var pageY = 0, pageAt = null;       // where the visitor was on it
+  // Either this page or the app.
+  function show(app){
+    if(landing) landing.hidden = app;
+    if(root) root.hidden = !app;
+    document.body.classList[app ? 'add' : 'remove']('in-app');
+    document.documentElement.classList[app ? 'add' : 'remove']('pp-boot');
+    if(app && wired && typeof overIn==='function') overIn();
+  }
   function enterApp(mode){
-    if(booted){ if(mode==='signup' && typeof renderAuth==='function' && !state.user) renderAuth('signup'); return; }
+    var again = booted;
     booted = true;
-    if(landing) landing.hidden = true;
-    if(root) root.hidden = false;
-    document.body.classList.add('in-app');
-    document.documentElement.classList.add('pp-boot');
+    if(wired){ pageY = window.scrollY || 0; pageAt = document.activeElement; }
+    show(true);
     // Keep a real tab hash if there is one — overwriting /#journey with '#app' is what
     // broke deep links. Only stamp '#app' when the URL carries nothing useful.
     if(APP_HASHES.indexOf(location.hash) === -1){
-      try{ history.pushState({app:1},'','#app'); }catch(e){}
+      // Back returns to this page for somebody who came in from it. Anyone else never saw it, and the entry it left
+      // behind only made their first press of Back do nothing.
+      try{ history[wired ? 'pushState' : 'replaceState']({app:1},'','#app'); }catch(e){}
     }
+    if(wired) window.scrollTo(0, 0);  // the app opened as far down as this page had been read, past its first line
+    if(again) return reopen(mode);
     if(typeof initInstallBanner==='function') initInstallBanner();
     if(typeof handleStripeReturn==='function') handleStripeReturn();
     if(typeof boot==='function') boot(mode);
   }
   window.enterApp = enterApp;
+  // In again after Back. Whatever was being filled in is still there, and somebody signed in goes to where they were.
+  function reopen(mode){
+    if(state.user){ if(state.shownTab) renderApp(state.shownTab); else overLook(); return; }
+    if(document.getElementById(mode==='signup' ? 'obPage' : 'authform')) return overLook();
+    if(mode==='signup' && ob.athlete.first) return obStep();       // they looked at the log-in form in between
+    boot(mode);
+  }
+  // Every popstate comes here after js/sheets.js has had it (js/init.js); true when there is nothing more to do. Back
+  // from the log-in form or the first sign-up question used to change the address and leave the form on the screen. The
+  // next press left the site, and everything typed went with it.
+  window.publicPageBack = function(){
+    var app = isAppLink();
+    // This page is not set up for somebody who came straight into the app. Signed out, that is a reload on the log-in
+    // form, or a link to it, and Back is on its way to a page that has to be opened afresh.
+    if(!wired){
+      if(app || state.user) return false;
+      location.reload(); return true;
+    }
+    if(app && !booted){ enterApp(); return true; }   // the other way round: a reload on this page, and then Forward
+    if(app === !root.hidden) return !app;            // from one place to another on the same side
+    show(app);
+    if(app){ overLook(); return location.hash === '#app'; }
+    window.scrollTo(0, pageY);
+    if(pageAt && pageAt.focus) pageAt.focus({ preventScroll:true });
+    return true;
+  };
 
   // ---- who skips the marketing page ----
   // Installed users, anyone already signed in, and anyone arriving on a link that
@@ -81,6 +119,7 @@
   // "Already have an account? Log in" for someone reinstalling.
   if(isNativeShell()){ enterApp(hasStoredSession() || isAppLink() ? undefined : 'signup'); return; }
   if(isInstalledMode() || isAppLink() || hasStoredSession()){ enterApp(); return; }
+  wired = true;
 
   // ---- CTAs ----
   // Every conversion action on this page lands on signup, not login.
@@ -91,13 +130,42 @@
     el.addEventListener('click', function(e){ e.preventDefault(); enterApp('login'); });
   });
 
+  // ---- section menu (phones and tablets) ----
+  // Below 900px the six section links were hidden outright. The button in the header opens them as a panel under
+  // it; choosing a link, pressing Escape or tapping anywhere else closes it again.
+  var menuBtn = document.getElementById('lpMenuBtn'), head = menuBtn && menuBtn.closest('.lp-head');
+  function setMenu(open){
+    head.classList.toggle('open', open);
+    menuBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+  if(head && menuBtn){
+    menuBtn.addEventListener('click', function(){ setMenu(!head.classList.contains('open')); });
+    head.querySelectorAll('.lp-nav a').forEach(function(a){ a.addEventListener('click', function(){ setMenu(false); }); });
+    document.addEventListener('keydown', function(e){
+      if(e.key === 'Escape' && head.classList.contains('open')){ setMenu(false); menuBtn.focus(); }
+    });
+    // Both events: Safari on an iPhone sends no click for a tap on plain text or on the background, so there the
+    // menu stayed open over the page until the button was found again. The panel floats over the page, so closing
+    // it as the finger goes down moves nothing out from under the tap.
+    ['pointerdown', 'click'].forEach(function(type){
+      document.addEventListener(type, function(e){
+        if(head.classList.contains('open') && !head.contains(e.target)) setMenu(false);
+      });
+    });
+  }
+
   // ---- smooth scroll (sections carry scroll-margin-top for the fixed header) ----
   document.querySelectorAll('[data-scroll]').forEach(function(el){
     el.addEventListener('click', function(e){
       var t = document.querySelector(el.getAttribute('data-scroll'));
       if(!t) return;
       e.preventDefault();
-      t.scrollIntoView({ behavior:'smooth', block:'start' });
+      // Someone who has asked their device for less motion gets the jump, not the glide.
+      var calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      t.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block:'start' });
+      // A plain link takes the keyboard and a screen reader along. Stopping it for the glide left them in the menu.
+      var title = t.querySelector('h1,h2,h3') || t;
+      title.setAttribute('tabindex', '-1'); title.focus({ preventScroll:true });
     });
   });
 
@@ -146,4 +214,8 @@
     window.__ppInstallPrompt = null;
     if(installBtn) installBtn.hidden = true;
   });
+
+  // The footer's year is written into the page, so it would have gone on saying last year every January.
+  var yr = document.getElementById('lpYear');
+  if(yr) yr.textContent = String(new Date().getFullYear());
 })();

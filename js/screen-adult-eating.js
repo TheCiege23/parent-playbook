@@ -23,7 +23,7 @@ async function screenAdultEating(){
   if (results.some(r => r.error)) {
     results.filter(r => r.error).forEach(r => console.error(r.error));
     $("#screen").innerHTML = H`${adultTopBar()}<div class="app-pad" style="padding-top:6px">${adultSectionSwitch('eating')}
-      <p class="empty">Meal planning isn't available on this account yet.</p></div>`;
+      ${adultLoadFailed(results, "Meal planning isn't available on this account yet.")}</div>`;
     bindAdultChrome();
     return;
   }
@@ -69,8 +69,8 @@ async function screenAdultEating(){
       </div>
       <div class="card app-pad">
         <div class="mrow"><span>Days logged</span><b>${habits.daysLogged}</b></div>
-        ${habits.proteinDaysMet !== null ? H`<div class="mrow"><span>Your aim of ${esc(String(prefs.protein_meals_target))} meals with a protein food</span><b>${habits.proteinDaysMet} of ${habits.daysLogged} days</b></div>` : ''}
-        ${habits.plateDaysMet !== null ? H`<div class="mrow"><span>Your aim of ${esc(String(prefs.plate_meals_target))} meals following the plate guide</span><b>${habits.plateDaysMet} of ${habits.daysLogged} days</b></div>` : ''}
+        ${habits.proteinDaysMet !== null ? H`<div class="mrow"><span>Your aim of ${esc(String(prefs.protein_meals_target))} meal${Number(prefs.protein_meals_target)===1?'':'s'} with a protein food</span><b>${habits.proteinDaysMet} of ${habits.daysLogged} day${habits.daysLogged===1?'':'s'}</b></div>` : ''}
+        ${habits.plateDaysMet !== null ? H`<div class="mrow"><span>Your aim of ${esc(String(prefs.plate_meals_target))} meal${Number(prefs.plate_meals_target)===1?'':'s'} following the plate guide</span><b>${habits.plateDaysMet} of ${habits.daysLogged} day${habits.daysLogged===1?'':'s'}</b></div>` : ''}
         ${habits.proteinDaysMet === null && habits.plateDaysMet === null ? H`<p class="muted-note" style="margin:8px 0 0">Set your own daily aims in preferences, or just log what you ate. Start wherever you are.</p>` : ''}
         ${loggedDays ? H`<button class="btn sm ghost" id="adultLoggedDays" style="margin-top:10px">Days you logged (${loggedDays})</button>` : ''}
       </div>
@@ -132,7 +132,7 @@ async function screenAdultEating(){
     b.disabled = true;
     const { error } = await sb.from('adult_meal_plan_items').delete().eq('id', b.dataset.adultMealRemove).eq('guardian_id', uid);
     if (error) { adultFail(error, 'adult:mealRemove', 'Could not remove that meal'); b.disabled = false; return; }
-    renderApp('adult');
+    showSaved('adult', b.isConnected === false);
   });
   $("#screen").querySelectorAll('[data-adult-recipe-edit]').forEach(b => b.onclick = () => {
     const recipe = recipes.find(r => r.id === b.dataset.adultRecipeEdit);
@@ -208,7 +208,7 @@ function openAdultPreferences(prefs){
 function openAdultRecipe(recipe){
   const r = recipe || {};
   const bg = sheet(H`<h3>${recipe ? 'Edit recipe' : 'Add a recipe'}</h3>
-    <div class="field"><label>Name</label><input id="anTitle" maxlength="80" value="${esc(r.title || '')}" placeholder="e.g. Sheet-pan chicken and vegetables"/></div>
+    <div class="field"><label>Name</label><input id="anTitle" maxlength="80" value="${esc(r.title || '')}" placeholder="e.g. Sheet-pan chicken and rice"/></div>
     <div class="row2">
       <div class="field"><label>Minutes</label><input id="anMinutes" type="number" inputmode="numeric" min="1" max="600" value="${esc(r.minutes == null ? '' : String(r.minutes))}"/></div>
       <div class="field"><label>Servings</label><input id="anServings" type="number" inputmode="numeric" min="1" max="24" value="${esc(r.servings == null ? '' : String(r.servings))}"/></div>

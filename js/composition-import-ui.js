@@ -151,7 +151,7 @@ function ciReviewStep(result, outcome, sourceLabel) {
     <caption class="sr-only">Readings ready to import from ${esc(sourceLabel)}</caption>
     <thead><tr><th scope="col">Date</th><th scope="col">Measurement</th><th scope="col">Value</th><th scope="col">How it was obtained</th></tr></thead>
     <tbody>${rows.flatMap(record => record.outputs.map((output, i) => `<tr>
-      <td>${i === 0 ? esc(localDay(new Date(record.measuredAt))) : ''}</td>
+      <td>${i === 0 ? esc(fmtDate(localDay(new Date(record.measuredAt)))) : ''}</td>
       <td>${esc(output.label)}</td>
       <td>${esc(ciDisplayValue(output))}</td>
       <td>${ciStatusChip(output.status)}</td></tr>`)).join('')}</tbody></table></div>` : ''}
@@ -229,7 +229,7 @@ async function openCompositionImport(context = {}) {
   let sourceKey = null, method = null, parsed = null;
 
   const paint = html => {
-    card.innerHTML = '<div class="grab"></div>' + html;
+    card.innerHTML = html;
     card.querySelectorAll('.ci-back').forEach(button => {
       button.onclick = () => (button.dataset.step === 'source' ? showSource() : showMethod());
     });

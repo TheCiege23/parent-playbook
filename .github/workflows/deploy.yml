@@ -59,8 +59,10 @@ jobs:
             echo "::error::RAILWAY_TOKEN is not set, so main was not deployed. Create a project token for the production environment in Railway and save it as the repository secret RAILWAY_TOKEN."
             exit 1
           fi
+      # An exact version, because the next step hands this program the deploy token: an unpinned install
+      # runs whatever was published most recently. Raise the number on purpose, after reading the release.
       - name: Install the Railway CLI
-        run: npm install --global @railway/cli
+        run: npm install --global @railway/cli@5.91.2
       # --ci streams the build log and exits when the build ends, non-zero if it failed.
       - name: Deploy to Railway
         env:

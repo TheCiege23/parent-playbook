@@ -1,28 +1,49 @@
-async function uploadMedia(files,{gameId=null,caption=null,takenOn=null}={}){
-  const a=state.active;
+// What is said about files held back for Wi-Fi. One wording, for every screen that says it.
+function wifiHoldNote(n){ return n===1 ? '1 large file will upload on Wi-Fi' : n+' large files will upload on Wi-Fi'; }
+
+// `quiet` leaves that note to the caller. A caller that shows a message of its own straight after has to: only one
+// toast shows at a time, so "Game updated" or "Added to the gallery" replaced the note before anyone could read it.
+async function uploadMedia(files,{gameId=null,caption=null,takenOn=null,quiet=false,athleteId=null}={}){
+  // Whose they are and who is adding them, as it was when they were chosen: the files can take minutes to go up.
+  const child=athleteId||state.active.id, by=state.user.id;
   // A 60MB clip on a cellular plan at a football field is somebody's data allowance.
   // Queue those for Wi-Fi and upload the rest now; owSendHeldNow() is the override.
-  let heldForWifi=0;
+  let heldForWifi=0, queued=[];
   if(typeof owQueueMedia==="function"){
-    const r=await owQueueMedia(files,{gameId,caption,takenOn});
-    heldForWifi=r.heldForWifi||0;
+    const r=await owQueueMedia(files,{gameId,caption,takenOn,athleteId:child});
+    heldForWifi=r.heldForWifi||0; queued=r.files||[];
   }
-  for(const file of files){
-    if(typeof owShouldHold==="function" && owShouldHold(file)) continue;   // queued above
-    const isVid=(file.type||'').startsWith('video');
-    let ext=(file.name.split('.').pop()||'').toLowerCase().replace(/[^a-z0-9]/g,'');
-    if(!ext) ext=isVid?'mp4':'jpg';
-    const path=`${a.id}/${uuid()}.${ext}`;
-    const up=await sb.storage.from('athlete-media').upload(path,file,{contentType:file.type||undefined,upsert:false});
-    if(up.error) throw up.error;
-    const { error }=await sb.from('media').insert({
-      athlete_id:a.id, game_id:gameId, kind:isVid?'video':'photo', path,
-      caption:caption||null, taken_on:takenOn||null, created_by:state.user.id });
-    if(error){ await sb.storage.from('athlete-media').remove([path]); throw error; }
+  // Only what the outbox did not take is uploaded here. With no signal it takes every file, and
+  // this loop used to try them all again anyway and throw: Add media said "Upload failed" over
+  // files that were safely queued (so a retry queued them twice), and Log a game queued them a
+  // second time, so every photo uploaded twice.
+  const todo=[...files].filter(f=>!queued.includes(f));
+  let uploaded=0;
+  try{
+    for(const file of todo){
+      const isVid=(file.type||'').startsWith('video');
+      let ext=(file.name.split('.').pop()||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+      if(!ext) ext=isVid?'mp4':'jpg';
+      const path=`${child}/${uuid()}.${ext}`;
+      const up=await sb.storage.from('athlete-media').upload(path,file,{contentType:file.type||undefined,upsert:false});
+      if(up.error) throw up.error;
+      const { error }=await sb.from('media').insert({
+        athlete_id:child, game_id:gameId, kind:isVid?'video':'photo', path,
+        caption:caption||null, taken_on:takenOn||null, created_by:by });
+      if(error){ await sb.storage.from('athlete-media').remove([path]); throw error; }
+      uploaded++;
+    }
+  }catch(err){
+    // Say which files are still unhandled, so a caller that queues them for later queues only
+    // those and not the ones already uploaded or already in the outbox. And say how many the
+    // outbox already holds, so the caller can count them as waiting: they were left out, and three
+    // photos chosen with no signal, two kept and one refused by a full phone, read as "1 file
+    // could not be added" with not a word about the two.
+    if(err && typeof err==='object'){ err.pending=todo.slice(uploaded); err.queued=queued.length; err.heldForWifi=heldForWifi; }
+    throw err;
   }
-  if(heldForWifi) toast(heldForWifi===1
-    ? '1 large file will upload on Wi-Fi'
-    : heldForWifi+' large files will upload on Wi-Fi');
+  if(heldForWifi && !quiet) toast(wifiHoldNote(heldForWifi));
+  return { uploaded, queued:queued.length, heldForWifi };
 }
 function oversize(files){ return [...files].find(f=>f.size>MEDIA_MAX); }
 
@@ -47,8 +68,12 @@ function openAddMilestone(onDate){
     const mrow={ id:uuid(), athlete_id:state.active.id, milestone_date:d, title:t,
       note:bg.querySelector('#mn').value.trim()||null, created_by:state.user.id };
     if(!navigator.onLine && typeof owQueue==='function'){
-      await owQueue({ kind_op:'milestone_add', row:mrow });
-      bg.remove(); toast('Saved — will sync when you\'re back online'); return renderApp('journey');
+      const kept=await owQueue({ kind_op:'milestone_add', row:mrow });
+      // The phone can refuse to keep it (storage full, a private window), and this said "Saved" anyway.
+      if(kept===false){ errEl.textContent='Could not save that with no signal. Try again when you\'re back online.'; e.target.innerHTML='Save milestone'; e.target.disabled=false; return; }
+      // Journey is left as it is. It cannot be read back with no signal, so redrawing it here replaced the page
+      // with "Could not load" straight after saying "Saved".
+      bg.remove(); toast('Saved — will sync when you\'re back online'); return;
     }
     const { error }=await sb.from('milestones').insert(mrow);
     if(error){ errEl.textContent='Could not save. '+(error.message||''); e.target.innerHTML='Save milestone'; e.target.disabled=false; return; }
@@ -62,7 +87,7 @@ function openAddMedia(games, preselect){
   // after choosing a specific game is a small betrayal of the tap.
   const gopts=(games||[]).map(g=>`<option value="${g.id}" ${g.id===preselect?'selected':''}>${esc(fmtDate(g.game_date))}${g.opponent?' vs '+esc(g.opponent):''}</option>`).join('');
   const bg=sheet(H`<h3>Add photos or video</h3>
-    <p style="color:var(--muted);font-size:13px;margin:6px 0 12px">From a game or practice. They stay private to your household.</p>
+    <p style="color:var(--muted);font-size:13px;margin:6px 0 12px">From a game or practice. They stay private to your household and anyone you invite.</p>
     <div class="field"><label for="mf">Choose files</label><input id="mf" type="file" accept="image/*,video/*" multiple/>
       <p style="font-size:11.5px;color:var(--muted);margin:6px 2px 0">Up to 100 MB each — short clips work best.</p></div>
     <div class="field"><label for="mc">Caption (optional)</label><input id="mc" placeholder="e.g. Championship game, 2026"/></div>
@@ -72,17 +97,41 @@ function openAddMedia(games, preselect){
     </div>
     <div class="err" id="merr"></div>
     <button class="btn" id="save">Upload</button>`);
+  // When one of several does not go up, the rest are in already. Upload tapped again sent them all again, and each of
+  // those was in the gallery twice. It sends what is left, until other files are chosen.
+  let rest=null, waiting=0;
+  bg.querySelector('#mf').onchange=()=>{ rest=null; };
   bg.querySelector('#save').onclick=async(e)=>{
     const errEl=bg.querySelector('#merr'); errEl.textContent='';
-    const files=bg.querySelector('#mf').files;
+    const files=rest||[...bg.querySelector('#mf').files];
     if(!files.length){ errEl.textContent='Choose at least one photo or video.'; return; }
     const big=oversize(files); if(big){ errEl.textContent=`“${big.name}” is over 100 MB — trim it and try again.`; return; }
     e.target.innerHTML='<span class="spinner" role="status" aria-label="Loading"></span> Uploading…'; e.target.disabled=true;
     try{
-      await uploadMedia(files,{ gameId:(bg.querySelector('#mg')?.value||null),
-        caption:bg.querySelector('#mc').value.trim()||null, takenOn:bg.querySelector('#md').value||null });
-      bg.remove(); toast('Added to the gallery 📸'); renderApp('journey');
-    }catch(err){ console.error(err); errEl.textContent='Upload failed. '+(err.message||''); e.target.innerHTML='Upload'; e.target.disabled=false; }
+      const up=await uploadMedia(files,{ gameId:(bg.querySelector('#mg')?.value||null),
+        caption:bg.querySelector('#mc').value.trim()||null, takenOn:bg.querySelector('#md').value||null, quiet:true });
+      bg.remove();
+      // One message for everything that happened. A large file held for Wi-Fi had a toast of its own, and "Added
+      // to the gallery" replaced it at once, so a clip that had not gone up looked as if it had.
+      const held=((up&&up.heldForWifi)||0)+waiting, holdNote=held?wifiHoldNote(held):'';
+      // Nothing went up now: the files are in the outbox (no signal) or held for Wi-Fi. They are
+      // not in the gallery yet, so this does not say they are, and it leaves Journey as it is,
+      // because Journey cannot be read back with no signal.
+      if(up && !up.uploaded){
+        const said=[];
+        if(up.queued>held) said.push('Saved. Will upload when you\'re back online.');
+        if(holdNote) said.push(holdNote);
+        if(said.length) toast(said.join(' '));
+        return;
+      }
+      toast('Added to the gallery 📸'+(holdNote?'. '+holdNote:'')); renderApp('journey');
+    }catch(err){
+      console.error(err);
+      const all=files.length, left=(err&&err.pending)||files, done=all-left.length;
+      if(err&&err.pending){ rest=left; waiting+=err.heldForWifi||0; }
+      errEl.textContent=(done?`${done} of ${all} added. Tap Upload again for the rest. `:'Upload failed. ')+(err.message||'');
+      e.target.innerHTML='Upload'; e.target.disabled=false;
+    }
   };
 }
 
@@ -97,7 +146,7 @@ function openAddMedia(games, preselect){
 //
 // "Save to phone" is not sharing — it's a parent putting their own photo in their own
 // camera roll. What happens after that is outside the product.
-function openMediaViewer(id){
+function openMediaViewer(id, fromStrip){
   const store=state.jrnMedia||{byId:{},urls:{},byGame:{}};
   const m=store.byId[id]; if(!m) return;
   const url=store.urls[m.path]||'';
@@ -113,6 +162,10 @@ function openMediaViewer(id){
 
   const bg=document.createElement('div');
   bg.className='mv';
+  // A dialog, as every sheet is. It was a bare <div> over the page: a screen reader was left reading Journey
+  // behind it, nothing said a photo had opened, and Tab walked out of the viewer into controls nobody could see.
+  bg.setAttribute('role','dialog'); bg.setAttribute('aria-modal','true'); bg.setAttribute('tabindex','-1');
+  bg.setAttribute('aria-label',(m.kind==='video'?'Video':'Photo')+(m.caption?': '+m.caption:(m.taken_on?' from '+fmtDate(m.taken_on):'')));
   bg.innerHTML = H`
     <div class="mv-top">
       <button class="iconbtn dark" id="mvClose" aria-label="Close">←</button>
@@ -121,37 +174,183 @@ function openMediaViewer(id){
     <div class="mv-stage">${body}</div>
     <div class="mv-meta">
       ${m.caption?H`<b>${esc(m.caption)}</b>`:''}
-      <span>${m.taken_on?esc(fmtDate(m.taken_on)):esc(m.created_at?fmtDate(localDay(new Date(m.created_at))):'—')} · private to your household</span>
+      <span>${m.taken_on?esc(fmtDate(m.taken_on)):esc(m.created_at?fmtDate(localDay(new Date(m.created_at))):'—')} · private to your household and anyone you invite</span>
     </div>
     ${strip.length>1?H`<div class="mv-strip">
-      ${strip.map(x=>H`<button class="${x.id===m.id?'on':''}" data-jump="${esc(x.id)}">
+      ${strip.map(x=>H`<button class="${x.id===m.id?'on':''}" ${x.id===m.id?'aria-current="true"':''} data-jump="${esc(x.id)}">
         ${mediaThumbInner(x,store.urls[x.path],'gth')}</button>`).join('')}
     </div>`:''}
     <div class="mv-acts">
       ${url?H`<a class="btn ghost dark" id="mvSave" href="${esc(url)}" download="${esc(m.path.split('/').pop()||'photo')}">Save to phone</a>`:''}
       ${canManage?H`<button class="btn danger dark" id="mvDel">Delete</button>`:''}
     </div>`;
-  document.body.appendChild(bg);
-  const close=()=>{ bg.remove(); document.removeEventListener('keydown',onKey); };
-  function onKey(e){ if(e.key==='Escape') close(); }
+  const opener=document.activeElement;
+  const _remove=bg.remove.bind(bg);
+  document.body.appendChild(bg); overOpened(bg);
+  // Closing hands focus back to the photo that was opened, as closing a sheet does.
+  let closed=false;
+  const close=bg.remove=()=>{ if(closed) return; closed=true;
+    _remove(); document.removeEventListener('keydown',onKey); overClosed(bg);
+    if(opener && document.contains(opener) && typeof opener.focus==='function') opener.focus(); };
+  function onKey(e){
+    if(OVER[OVER.length-1]!==bg) return;      // a question is open over the photo, and the keys are for that
+    if(e.key==='Escape'){ close(); return; }
+    if(e.key==='Tab'){
+      const items=Array.from(bg.querySelectorAll('a[href],button:not([disabled]),video[controls]')).filter(el=>el.offsetParent!==null);
+      if(!items.length){ e.preventDefault(); return; }
+      const first=items[0], last=items[items.length-1];
+      if(e.shiftKey && (document.activeElement===first || document.activeElement===bg)){ e.preventDefault(); last.focus(); }
+      else if(!e.shiftKey && document.activeElement===last){ e.preventDefault(); first.focus(); }
+    }
+  }
   document.addEventListener('keydown',onKey);
   bg.querySelector('#mvClose').onclick=close;
-  bg.querySelectorAll('[data-jump]').forEach(b=>b.onclick=()=>{ close(); openMediaViewer(b.dataset.jump); });
-  { const d=bg.querySelector('#mvDel');
-    if(d) d.onclick=async()=>{
+  bg.querySelectorAll('[data-jump]').forEach(b=>b.onclick=()=>{ close(); openMediaViewer(b.dataset.jump, true); });
+  // Focus comes into the viewer: onto the picture just chosen from the strip, so arrowing along it keeps its
+  // place, and otherwise onto the viewer itself, which is what gets it announced.
+  { const at=fromStrip ? bg.querySelector('.mv-strip button.on') : null; (at||bg).focus(); }
+  { const d=bg.querySelector('#mvDel'); if(d) d.onclick=()=>confirmDeleteMedia(m, !!url, close); }
+}
+// A photo or a clip cannot be entered again, and Delete sits beside Save to phone. It was gone at the first tap, though
+// every other record the app deletes is asked about.
+function confirmDeleteMedia(m, canSave, closeViewer){
+  const bg=sheet(H`<h3>Delete this ${m.kind==='video'?'video':'photo'}?</h3>
+    <p style="font-size:14px;line-height:1.55;margin:8px 0 0">It is removed from Journey for everyone who can see it. This cannot be undone.${canSave?' To keep a copy, save it to your phone first.':''}</p>
+    <div class="row2" style="margin-top:16px">
+      <button class="btn ghost" id="mvKeep">Keep it</button>
+      <button class="btn danger" id="mvDelYes">Delete</button>
+    </div>`);
+  bg.querySelector('#mvKeep').onclick=()=>bg.remove();
+  { const d=bg.querySelector('#mvDelYes');
+    d.onclick=async()=>{
       d.innerHTML='<span class="spinner" role="status" aria-label="Loading"></span>'; d.disabled=true;
-      // Storage first, then the row — the existing order. A row without its file is a
-      // broken thumbnail; a file without its row is invisible and harmless.
-      await sb.storage.from('athlete-media').remove([m.path]);
+      // Storage first, then the row — the existing order, and now each step is checked. The
+      // storage result used to be ignored: when it failed the row was deleted anyway and this
+      // said "Deleted" while the child's photo was still in the bucket, with nothing left in
+      // the app to delete it from. Stopping here keeps the photo listed, so Delete can be
+      // tried again. (If the row delete below fails instead, Delete can be tried again too.)
+      const { error:fileError }=await sb.storage.from('athlete-media').remove([m.path]);
+      if(fileError){ console.error(fileError); reportError(fileError,'journey:deleteMedia');
+        toast('Could not delete'); d.innerHTML='Delete'; d.disabled=false; return; }
       const { error }=await sb.from('media').delete().eq('id',m.id);
       if(error){ console.error(error); reportError(error,'journey:deleteMedia');
         toast('Could not delete'); d.innerHTML='Delete'; d.disabled=false; return; }
-      close(); toast('Deleted'); renderApp('journey');
+      const left=!document.contains(bg);
+      bg.remove(); closeViewer(); toast('Deleted'); showSaved('journey',left);
     }; }
+}
+
+// ---------- Back ----------
+// Back closes whatever was opened last: a sheet or a photo, then a page inside a section (a roster, the athlete's
+// details, a sign-up question), and only then leaves the section. It used to change the section behind a sheet and leave
+// the sheet up, to go straight past those pages, and to leave a half-finished sign-up with its form still showing.
+// A browser goes back through its history and nothing else, so everything open adds an entry: the same address again,
+// marked with how many are open by then (`over`). The entries go when the things do, however they were closed, so no
+// press of Back is spent on nothing. A page is told from a section by its own Back button, which carries data-back and
+// how deep that page is: the device's Back presses that button.
+const OVER=[];            // sheets and photos, the newest last
+let OVER_PAGE=0;          // how deep the page is; 0 for a section
+let OVER_AT='';           // the address all of it is over
+let OVER_STEP=null;       // the app is going back by itself: tidying up, or going past entries that have nothing left
+let OVER_HEAD=null;       // the heading of the page that was drawn last
+let OVER_LEFT=[];         // by how deep a page is: its name, how far down it was, and what was used on it last
+let OVER_SHOWN=false;     // something has been shown: a section, a page, or the public page before them
+const overHas=()=>(typeof history!=='undefined' && history.state && history.state.over)||0;
+// The app goes back by itself. The popstate that follows is its own, and not somebody pressing Back.
+function overStep(n){ OVER_STEP={ seq:state.renderSeq }; history.go(-n); }
+// Brings the history into line with what is open.
+function overFit(){
+  if(typeof history==='undefined' || OVER_STEP) return;
+  const open=OVER_PAGE+OVER.length, has=overHas();
+  if(open<has) return overStep(has-open);
+  if(!has) OVER_AT=location.hash;
+  try{ for(let n=has+1;n<=open;n++) history.pushState({ ...history.state, over:n },''); }catch(e){}
+}
+function overOpened(el){ OVER.push(el); overFit(); }
+function overClosed(el){
+  const i=OVER.indexOf(el); if(i>=0) OVER.splice(i,1);
+  // Not yet: whatever closed this often opens another sheet, or goes to a section, straight after. Another sheet uses
+  // the same entry, and a section takes its place (showAddress, js/shell.js).
+  setTimeout(overFit,0);
+}
+// A page opens at its top, with the keyboard and the screen reader at its name, as a section does (renderApp,
+// js/shell.js). What was tapped to get there is gone by then: they were left at the top of the document with nothing
+// said, and the next question of the sign-up opened as far down as the one before it had been read. Somebody who comes
+// back to a page is where they left it, and so is somebody whose tap made it draw itself again, as every chip on the
+// practice page does. In the sign-up, going back is to the question, from its start.
+function overHead(was){
+  const h=root.querySelector('h1,h2');
+  if(!h || h===OVER_HEAD) return;
+  OVER_HEAD=h;
+  if(!OVER_SHOWN) return;       // the page the app opens on is read like any other on the web, from the top of it
+  const left=OVER_LEFT[OVER_PAGE], here=was===OVER_PAGE || (was>OVER_PAGE && !root.querySelector('#obPage'));
+  const back=left && left.name===h.textContent && here ? left : null;
+  if(typeof window.scrollTo==='function') window.scrollTo(0, back ? back.y : 0);
+  // Not out of a sheet that is over it, or a field the page has put them in itself.
+  if(OVER.length || root.contains(document.activeElement)) return;
+  let to=back && back.used ? root.querySelector(back.used) : null;
+  if(!to || to.disabled){ to=h; h.tabIndex=-1; }
+  try{ to.focus({ preventScroll:true }); }catch(e){}
+}
+// In from the public page (js/landing.js), for the first time or again: what was tapped is on the page that is hidden
+// now, and the form is read from its top.
+function overIn(){ OVER_HEAD=null; OVER_LEFT=[]; OVER_SHOWN=true; }
+// A field is not kept: giving that back would bring a phone's keyboard up again after it was put away.
+function overUse(e){
+  const h=root.querySelector('h1,h2'), c=e.target.closest && e.target.closest('button,select,a,[role="button"]');
+  OVER_LEFT[OVER_PAGE]={ name:h ? h.textContent : '', y:window.scrollY||0, used:overName(c) };
+}
+// How to find a control again once what it is on has been drawn again: by its id, or by what it is about.
+function overName(c){
+  const id=c && Array.from(c.attributes).find(a=>a.name==='id' || a.name.startsWith('data-'));
+  return id ? '['+id.name+'='+JSON.stringify(id.value)+']' : '';
+}
+// What is on the page now. One that is still loading has no button yet, so how deep it will be is not known. Opened out
+// of a section it is over that section already: Back while the list of rosters loaded went to the section before Account.
+function overLook(){
+  if(root.hidden) return;
+  const b=root.querySelector('[data-back]'), was=OVER_PAGE;
+  if(b || root.querySelector('button')){
+    OVER_PAGE=b ? Number(b.getAttribute('data-back')) : 0;
+    if(b || !root.querySelector('#screen')) overHead(was);
+    OVER_SHOWN=true;
+  }
+  else if(!OVER_PAGE && state.shownTab && !root.querySelector('#screen')) OVER_PAGE=1;
+  else return;
+  OVER_LEFT.length=Math.min(OVER_LEFT.length,OVER_PAGE+1);     // a page that was closed is opened from its top the next time
+  if(OVER_PAGE+OVER.length<overHas()) setTimeout(overFit,0); else overFit();
+}
+if(typeof MutationObserver==='function' && typeof root!=='undefined' && root){
+  new MutationObserver(overLook).observe(root,{ childList:true, subtree:true });
+  for(const type of ['click','change','keydown']) root.addEventListener(type,overUse,true);
+}
+// Every popstate comes here first (js/init.js). True when there is nothing more to do about it.
+function overBack(){
+  const step=OVER_STEP, has=overHas(); OVER_STEP=null;
+  if(step && !step.past){
+    // The app, tidying up. A section drawn while that was on its way keeps its own address.
+    if(state.renderSeq!==step.seq && APP_TABS.includes(state.shownTab)) showAddress(state.shownTab);
+    overFit(); return true;
+  }
+  const open=OVER_PAGE+OVER.length;
+  // An older entry, or a link to somewhere else. The sheets close, and the page goes when what was asked for is drawn.
+  if(open && location.hash!==OVER_AT){ for(const el of [...OVER].reverse()) el.remove(); return false; }
+  // An entry of something that is closed already, left under a section that was opened from it, or ahead: on past it.
+  if(open<has){ OVER_STEP={ past:true }; history.go(open-has); return true; }
+  if(open===has) return has>0 || !!(step && location.hash==='#'+state.shownTab);
+  while(OVER.length && OVER_PAGE+OVER.length>has){ const n=OVER.length; OVER[n-1].remove(); if(OVER.length===n) break; }
+  if(!OVER.length && OVER_PAGE>has){
+    const b=root.querySelector('[data-back]');
+    if(b) b.click();
+    else if(APP_TABS.includes(state.shownTab)) renderApp(state.shownTab,true);    // it is still loading: out of it
+  }
+  setTimeout(overLook,0);               // whatever would not close keeps its entry
+  return true;
 }
 
 // ---------- sheets / modals ----------
 let sheetIdSeq=0;
+const SHEET_X='<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>';
 function sheet(html){
   // Wire the sheet's own heading up as its accessible name, reusing whatever <h1-4>
   // it already opens with rather than asking every call site to supply a label.
@@ -164,7 +363,7 @@ function sheet(html){
     return `<${tag}${attrs||''} id="${id}">`;
   });
   const bg=document.createElement('div');bg.className='modal-bg';
-  bg.innerHTML=`<div class="sheet" tabindex="-1" role="dialog" aria-modal="true"${labelledby?` aria-labelledby="${labelledby}"`:''}><div class="grab"></div>${withId}</div>`;
+  bg.innerHTML=`<div class="sheet" tabindex="-1" role="dialog" aria-modal="true"${labelledby?` aria-labelledby="${labelledby}"`:''}><button type="button" class="sheet-x" aria-label="Close">${SHEET_X}</button>${withId}</div>`;
   const opener=document.activeElement;
   const card=bg.querySelector('.sheet');
   const focusables=()=>Array.from(card.querySelectorAll(
@@ -175,7 +374,8 @@ function sheet(html){
   // Override remove() so every existing bg.remove() call gets all three for free.
   const _remove=bg.remove.bind(bg);
   const onKey=e=>{
-    if(e.key==='Escape'){ bg.remove(); return; }
+    // One press closes one sheet. Every open sheet hears it, so a question asked over a sheet took the sheet with it.
+    if(e.key==='Escape'){ if(OVER[OVER.length-1]===bg){ e.stopImmediatePropagation(); bg.remove(); } return; }
     if(e.key==='Tab'){
       const items=focusables();
       if(!items.length){ e.preventDefault(); return; }
@@ -184,28 +384,59 @@ function sheet(html){
       else if(!e.shiftKey && document.activeElement===last){ e.preventDefault(); first.focus(); }
     }
   };
+  let closed=false;
   bg.remove=()=>{
-    document.removeEventListener('keydown',onKey); _remove();
-    if(opener && document.contains(opener) && typeof opener.focus==='function') opener.focus();
+    // Closed by the parent already, and closed again by a save that was still going. What it opens next must not move
+    // them (renderApp, js/shell.js). It took the focus as well, out of whatever they were typing in by then.
+    if(closed){ state.leftSheet=true; Promise.resolve().then(()=>{ state.leftSheet=false; }); return; }
+    closed=true;
+    document.removeEventListener('keydown',onKey); _remove(); overClosed(bg);
+    // The section may have been drawn again behind the sheet. What it was opened from is then a new element with that id.
+    const back=opener && (document.contains(opener) ? opener : opener.id && document.getElementById(opener.id));
+    if(back && typeof back.focus==='function') back.focus();
+    // A save that fails says why in its sheet. In one that was closed while it saved, nobody saw that, and the parent
+    // had every reason to think it was saved. What a closed sheet has to say is shown as a message.
+    if(typeof MutationObserver!=='function') return;
+    const words=()=>Array.from(bg.querySelectorAll('.err')).map(el=>el.textContent.trim()).find(Boolean)||'';
+    let said=words();
+    new MutationObserver(()=>{ const now=words(); if(now && now!==said) toast(now); said=now; })
+      .observe(bg,{ childList:true, characterData:true, subtree:true });
   };
   bg.onclick=e=>{ if(e.target===bg) bg.remove(); };
+  // The way out, in the same corner of every sheet. Half of them had only a tap outside and Escape, which nobody finds
+  // with a screen reader on a phone, under a handle that looked as if the sheet could be swiped away. Longer flows draw
+  // the next step into the same sheet, so it is put back there. A step with its own ✕ or ← in that corner keeps that one.
+  const out=card.querySelector('.sheet-x');
+  const wayOut=()=>{ if(card.querySelector('.iconbtn')) out.remove(); else if(!card.contains(out)) card.prepend(out); };
+  out.onclick=()=>bg.remove();
+  wayOut();
+  if(typeof MutationObserver==='function') new MutationObserver(wayOut).observe(card,{ childList:true });
   document.addEventListener('keydown',onKey);
-  document.body.appendChild(bg);
+  document.body.appendChild(bg); overOpened(bg);
   if(card) card.focus();
   return bg;
 }
 function openSwitch(){
+  const open=state.active&&state.active.id;
   const bg=sheet(H`<h3>Switch athlete</h3><div style="margin-top:10px">
-    ${state.athletes.map(a=>H`<button class="btn ghost" data-id="${a.id}" style="margin-bottom:8px;justify-content:flex-start">
-      <span class="avatar" style="width:30px;height:30px;font-size:14px;border-radius:9px">${(a.first_name||'?')[0].toUpperCase()}</span> ${esc(a.first_name)}</button>`).join('')}
+    ${state.athletes.map(a=>H`<button class="btn ghost kidopt${a.id===open?' on':''}" data-id="${a.id}" ${a.id===open?'aria-current="true"':''}>
+      <span class="avatar sm" aria-hidden="true">${esc((a.first_name||'?')[0].toUpperCase())}</span><span class="kidname">${esc(a.first_name)}</span>${a.id===open?ppIcon('check'):''}</button>`).join('')}
   </div>`);
   bg.querySelectorAll('[data-id]').forEach(b=>b.onclick=()=>{ state.active=state.athletes.find(a=>a.id===b.dataset.id); bg.remove(); renderApp('week'); });
 }
 
 // US-centric on purpose: every family this ships to dials ten digits, and asking a
 // grandmother for a country code to text her own daughter is a worse failure than not
-// supporting Belgium yet. A number typed WITH a + is respected exactly as given, which
-// is the escape hatch for everyone else.
+// supporting Belgium yet. A number typed WITH a + is read exactly as given. Texts only go to
+// US and Canada numbers (send-invite-sms refuses the rest), so openInvite stops any other
+// number and points at Email or Just a link.
+// Area codes inside +1 that are neither the United States nor Canada, and 900. The sender refuses them
+// (NOT_US_OR_CANADA in supabase/functions/_shared/invite-guard.mjs, and tests/audit-offline-logging.test.cjs keeps
+// the two lists the same), so the sheet stops them before an invite is made for a number that will not be texted.
+const INVITE_NOT_US_OR_CANADA = new Set([
+  '242', '246', '264', '268', '284', '345', '441', '473', '649', '658', '664', '721', '758', '767', '784',
+  '809', '829', '849', '868', '869', '876', '900',
+]);
 function toE164(raw){
   const s=String(raw||'').trim();
   if(!s) return null;
@@ -216,7 +447,8 @@ function toE164(raw){
   return false;                       // false means "typed something wrong", null means "left it blank"
 }
 
-function openInvite(){
+// The Invite button hands its click event over here, so only a real true counts.
+function openInvite(madeBefore){
   // Parent-facing invitations cover the household. `state.athletes` can also hold
   // athletes shared from another family, so only include siblings of the active child.
   // Coach access stays child-specific and uses the picker below.
@@ -224,16 +456,24 @@ function openInvite(){
   const multi = kids.length>1;
   const nm=esc(state.active.first_name);
   const bg=sheet(H`<h3>Invite someone to help</h3>
+    <div id="invForm">
     <p style="color:var(--muted);font-size:13.5px;margin:6px 0 4px">Share a private link with a co-parent, grandparent, or coach. Family and co-parent invites include ${multi?'every child in this household':nm}; coach access stays tied to the child you choose.</p>
     <div class="teach" style="margin-top:12px"><div class="ic">🎓</div><div><h4>You stay in control</h4>
       <p>Family view can see the plan and Journey; co-parents can also edit. Team Connect starts with stats only. Sharing selected highlights or accepting a coach's Story contribution needs separate parent permission. You can revoke access anytime.</p></div></div>
+
+    <div class="field"><label>Access level</label>
+      <div class="chipgrid" id="role" style="grid-template-columns:1fr 1fr">
+        <div class="chip on" role="button" tabindex="0" aria-pressed="true" data-r="family_view">Family view</div>
+        <div class="chip" role="button" tabindex="0" aria-pressed="false" data-r="co_parent">Co-parent (edit)</div>
+        <div class="chip" role="button" tabindex="0" aria-pressed="false" data-r="coach">Team Connect (coach)</div>
+      </div></div>
 
     ${multi?H`<div class="field" id="kidScope" hidden><label>Which child is the coach helping?</label>
       <div id="kidPick" style="display:flex;flex-direction:column;gap:8px">
         ${kids.map(a=>H`<label class="kidrow" style="display:flex;align-items:center;gap:10px;padding:10px 12px;
           border:1px solid var(--line);border-radius:12px;cursor:pointer">
           <input type="checkbox" data-kid="${esc(a.id)}" ${a.id===state.active.id?'checked':''} style="width:18px;height:18px;flex:0 0 auto"/>
-          <span class="avatar" style="width:28px;height:28px;font-size:13px;border-radius:9px">${esc((a.first_name||'?')[0].toUpperCase())}</span>
+          <span class="avatar sm" aria-hidden="true">${esc((a.first_name||'?')[0].toUpperCase())}</span>
           <span>${esc(a.first_name)}</span>
         </label>`).join('')}
       </div>
@@ -242,13 +482,6 @@ function openInvite(){
     <div class="teach" id="familyScope" style="margin-top:12px"><div class="ic">👨‍👩‍👧‍👦</div><div>
       <h4>${multi?'The whole household is included':nm+' is included'}</h4>
       <p>${multi?`Accepting this one invite adds all ${kids.length} children currently on this household account.`:`This household currently has one child. Any coach invite remains child-specific.`}</p></div></div>
-
-    <div class="field"><label>Access level</label>
-      <div class="chipgrid" id="role" style="grid-template-columns:1fr 1fr">
-        <div class="chip on" role="button" tabindex="0" aria-pressed="true" data-r="family_view">Family view</div>
-        <div class="chip" role="button" tabindex="0" aria-pressed="false" data-r="co_parent">Co-parent (edit)</div>
-        <div class="chip" role="button" tabindex="0" aria-pressed="false" data-r="coach">Team Connect (coach)</div>
-      </div></div>
 
     <div class="field"><label>How should it reach them?</label>
       <div class="chipgrid" id="chan" style="grid-template-columns:1fr 1fr 1fr">
@@ -259,17 +492,24 @@ function openInvite(){
 
     <div class="field" id="fPhone"><label for="invPhone">Their mobile number</label>
       <input id="invPhone" type="tel" inputmode="tel" autocomplete="off" placeholder="(201) 555-0134"/>
-      <p style="font-size:11.5px;color:var(--muted);margin:6px 2px 0">US numbers only for now — ten digits is
-        enough. Outside the US, type it with a + and the country code.</p></div>
+      <p style="font-size:11.5px;color:var(--muted);margin:6px 2px 0">US and Canada numbers only for now. Ten digits
+        is enough. For anyone elsewhere, use Email or Just a link.</p></div>
 
     <div class="field" id="fEmail" hidden><label for="invEmail">Their email</label>
       <input id="invEmail" type="email" autocomplete="off" placeholder="grandma@email.com"/>
       <p style="font-size:11.5px;color:var(--muted);margin:6px 2px 0">We'll send it for you.</p></div>
+    </div>
 
     <div id="linkout"></div>
     <div class="err" id="inverr" role="alert"></div>
     <button class="btn" id="gen">Create invite</button>
+    <button class="btn ghost" id="inviteAgain" style="margin-top:10px" hidden>Invite someone else</button>
     <button class="btn ghost" id="inviteClose" style="margin-top:10px">Close</button>`);
+
+  // The list on Profile shows who still has an invitation. A new one was missing from it until Profile was opened again.
+  let made=madeBefore===true;
+  const shut=bg.remove;
+  bg.remove=()=>{ const redraw=made; made=false; shut(); if(redraw&&state.shownTab==='profile') renderApp('profile',false,{ stay:true }); };
 
   let role='family_view', chan='text';
   bg.querySelectorAll('#role .chip').forEach(c=>c.onclick=()=>{
@@ -294,7 +534,7 @@ function openInvite(){
 
   bg.querySelector('#gen').onclick=async(e)=>{
     const btn=e.target; btn.innerHTML='<span class="spinner" role="status" aria-label="Loading"></span>'; btn.disabled=true;
-    const errEl=bg.querySelector('#inverr'); errEl.textContent='';
+    const errEl=bg.querySelector('#inverr'); errEl.textContent=''; bg.querySelector('#linkout').innerHTML='';
     const stop=msg=>{ errEl.textContent=msg; btn.innerHTML='Create invite'; btn.disabled=false; };
 
     const familyWide=role!=='coach';
@@ -309,6 +549,14 @@ function openInvite(){
       phone = toE164(bg.querySelector('#invPhone').value);
       if(phone===false) return stop("That number doesn't look right — ten digits for a US mobile.");
       if(phone===null)  return stop('Add their mobile number, or switch to Email or Just a link.');
+      // A +1 number whose area code or exchange starts with 0 or 1 is nobody's number: it was typed wrong. It used
+      // to be told "US and Canada only", as if 123-456-7890 were a foreign number.
+      if(/^\+1/.test(phone) && !/^\+1[2-9]\d{2}[2-9]\d{6}$/.test(phone)) return stop("That number doesn't look right — ten digits for a US mobile.");
+      // Texts go to US and Canada numbers only; the sender refuses any other (send-invite-sms). The hint under this
+      // field used to say to type another country's number with a +, which made an invite and then failed to send it.
+      // The Caribbean and 900 area codes inside +1 got through this check for the same reason: the invite was made,
+      // the sender refused it, and the sheet said "Couldn't send automatically".
+      if(!/^\+1/.test(phone) || INVITE_NOT_US_OR_CANADA.has(phone.slice(2,5))) return stop('We can only text US and Canada numbers. Switch to Email or Just a link.');
     }
     if(chan==='email'){
       if(!email) return stop('Add their email address, or switch to Text or Just a link.');
@@ -318,7 +566,7 @@ function openInvite(){
     // One family/co-parent row expands to every sibling inside accept_invite(). Coach
     // rows remain one per selected child, each with an independent token and code.
     if(chan==='text'||chan==='email') btn.innerHTML='<span class="spinner" role="status" aria-label="Loading"></span> Sending…';
-    const results=[]; // { name, ok, sent, code, link, why, chan }
+    const results=[]; // { id, name, ok, sent, code, link, why }
     for(const kidId of kidIds){
       const kid = kids.find(k=>k.id===kidId) || state.active;
       const { data, error } = await sb.from('athlete_invites')
@@ -351,7 +599,7 @@ function openInvite(){
       }
 
       const link=inviteLink(data.token);
-      let sent=false, why='';
+      let sent=false, why='', detail='';                 // `why` is for the parent, and `detail` for whoever reads the report
       // Delivery is a convenience layered on top; the link and code exist either way, so a
       // gateway failure must never read as a failed invite.
       if(chan==='text' || chan==='email'){
@@ -364,66 +612,108 @@ function openInvite(){
             // Twilio config, its rejection message, an unregistered sender) lives in the
             // response body, reachable only via se.context, a raw Response. Without this,
             // every carefully-worded error the function returns is invisible here.
-            why = se.message || '';
+            detail = se.message || '';
             try{
               // Read as text first, not .json() directly — a response the function itself
               // never wrote (a cold-start timeout, an infra-level gateway error page) isn't
-              // valid JSON, and .json() throwing there fell into this catch and left `why`
-              // at the generic supabase-js message with nothing to diagnose. Reading text
-              // works either way; only the interpretation of it branches.
+              // valid JSON, and .json() throwing there fell into this catch and left the generic
+              // supabase-js message with nothing to diagnose. Reading text works either way;
+              // only the interpretation of it branches. Such a page is for the report: the
+              // parent was shown the start of its HTML.
               const raw = se.context && typeof se.context.text==='function' ? await se.context.text() : null;
               if(raw){
                 let body = null;
                 try{ body = JSON.parse(raw); }catch(_){}
-                why = (body && (body.message || body.error)) || raw.slice(0, 300);
+                why = (body && (body.message || body.error)) || '';
+                detail = why || raw.slice(0, 300);
               }
             }catch(_){}
           }
           else if(r && r.ok) sent=true;
           else why=(r&&(r.message||r.error))||'';
-        }catch(err){ console.error(err); why=err.message||''; }
-        if(!sent) reportError(new Error(fn+' failed: '+why),'invite:send');
+        }catch(err){ console.error(err); detail=err.message||''; }
+        if(!sent) reportError(new Error(fn+' failed: '+(why||detail)),'invite:send');
       }
-      results.push({ name:familyWide?(multi?'Your family':kid.first_name):kid.first_name,
-        familyWide, ok:true, sent, code, link, why, chan });
+      made=true;
+      results.push({ id:data.id, name:kid.first_name, ok:true, sent, code, link, why });
     }
 
-    const ok = results.filter(r=>r.ok);
-    const sentCount = ok.filter(r=>r.sent).length;
+    const ok = results.filter(r=>r.ok), several = results.length>1;
+    // By hand means the parent sends it: "Just a link", or a message the sender could not deliver.
+    const unsent = chan==='link' ? [] : ok.filter(r=>!r.sent), byHand = chan==='link' ? ok : unsent;
+    const reason = r=>r.why||'no answer from the message service';
+    const sentWords = chan==='text' ? (ok.length>1?`${ok.length} texts sent`:'Text sent') : (ok.length>1?`${ok.length} invitations sent`:'Invitation sent');
+
+    // Closed while it was being sent. A code is shown once, and there is no sheet left to show it in, so an invitation
+    // the parent would have to send by hand can never be used. It is ended, and the parent is told.
+    if(bg.isConnected===false){
+      made=false;
+      if(byHand.length){
+        const {error}=await sb.from('athlete_invites').update({revoked_at:new Date().toISOString()}).in('id',byHand.map(r=>r.id));
+        if(error) reportError(error,'invite:unseen-revoke');
+      }
+      // One per child for a coach, and some can have gone. "The invitation was not sent" was said over those as well, and
+      // "sent" over a child whose invitation could not be made.
+      const went=ok.filter(r=>!byHand.includes(r)), without=results.filter(r=>!went.includes(r)).map(r=>r.name);
+      toast(!without.length ? sentWords : !went.length ? 'The invitation was not sent. Make a new one when you are ready.'
+        : `${went.length} of ${results.length} invitations sent. Make a new one for ${without.length>1?without.slice(0,-1).join(', ')+' and '+without[without.length-1]:without[0]} when you are ready.`);
+      if(state.shownTab==='profile') renderApp('profile',false,{ stay:true });
+      return;
+    }
 
     bg.querySelector('#linkout').innerHTML = results.map(r=>{
       if(!r.ok) return H`<div class="err" style="margin-top:10px">${esc(r.name)}: ${esc(r.why)}</div>`;
-      return H`<div style="margin-top:14px">
-        ${multi?H`<div class="sec-title">${esc(r.name)}</div>`:''}
-        ${r.code?H`<div class="sec-title" style="margin-top:${multi?4:14}px">Their code</div>
+      return H`<div>
+        ${r.code?H`<div class="sec-title" style="margin-top:18px">${several?esc(r.name)+' · their code':'Their code'}</div>
           <div class="code-show">${esc(r.code)}</div>
           <p style="font-size:11.5px;color:var(--muted);margin:0 2px 10px">Shown once here, and it goes with the link in the message.
             They'll be asked for it after they open the link.</p>`:''}
         <div class="linkbox"><span style="flex:1">${esc(r.link)}</span></div>
-        ${(r.chan==='text'||r.chan==='email')&&!r.sent
-          ?H`<p style="font-size:11.5px;color:var(--danger);margin:6px 2px 0">Couldn't send automatically
-              (${esc(r.why||'gateway error')}) — copy this and send it yourself.</p>`:''}
+        ${several&&chan!=='link' ? (r.sent ? '<p style="font-size:11.5px;color:var(--muted);margin:6px 2px 0">Sent</p>'
+          : H`<p style="font-size:11.5px;color:var(--danger);margin:6px 2px 0">Couldn't send automatically (${esc(reason(r))}).</p>`) : ''}
       </div>`;
     }).join('');
 
     if(!ok.length) return stop('Nothing went through — try again.');
-    if(chan==='text'||chan==='email'){
-      if(sentCount===ok.length) toast(ok.length>1 ? `Sent ${sentCount} invites`
-        : (chan==='text'?'Text sent':'Invite sent to '+email));
-      else if(sentCount>0) toast(`${sentCount} of ${ok.length} sent — copy the rest below`);
-      else errEl.textContent = "Couldn't send automatically — copy the message"+(ok.length>1?'s':'')+" below and send "+(ok.length>1?'them':'it')+" yourself.";
-    }
+    if(unsent.length) errEl.textContent = !several
+      ? `Couldn't send automatically (${reason(unsent[0])}) — copy the message below and send it yourself.`
+      : unsent.length<ok.length ? 'Copy the rest below and send it yourself.'
+      : "Couldn't send automatically — copy the message"+(ok.length>1?'s':'')+" below and send "+(ok.length>1?'them':'it')+" yourself.";
 
-    // Everything this run produced, in one paste — the fallback path a gateway failure
-    // (or "Just a link") always lands on, for one child or several.
-    const share = ok.map(r =>
-      (r.familyWide
+    // What was made takes the place of the form. The form used to stay above the link with every choice still working,
+    // and changing one changed nothing: a parent who made a co-parent link and then tapped "Family view" sent the link
+    // that lets them edit.
+    const [access, gives] = { family_view:['Family view','They can see the plan and the Journey.'],
+      co_parent:['Co-parent','They can see the plan and the Journey, and edit.'],
+      coach:['Team Connect (coach)','They start with stats only.'] }[role];
+    const names = ok.map(r=>r.name);
+    const whom = familyWide&&multi ? 'your whole household'
+      : names.length>1 ? names.slice(0,-1).join(', ')+' and '+names[names.length-1] : names[0];
+    const sentTo = byHand.length ? '' : chan==='text' ? bg.querySelector('#invPhone').value.trim() : email;
+    const form = bg.querySelector('#invForm');
+    form.innerHTML = H`<p style="color:var(--muted);font-size:13.5px;margin:6px 0 0"><b style="color:var(--ink)">${access} for ${esc(whom)}.</b> ${gives}${sentTo?' Sent to '+esc(sentTo)+'.':''}</p>`;
+    const head = bg.querySelector('h3');
+    head.textContent = !byHand.length ? sentWords : byHand.length<ok.length ? `${ok.length-byHand.length} of ${ok.length} sent`
+      : ok.length>1 ? 'Invitations ready to send' : 'Invitation ready to send';
+    head.tabIndex=-1; head.focus(); bg.querySelector('.sheet').scrollTop=0;
+    // These two stand where "Create invite" just was. The second tap of a double tap must not take away a code that is
+    // shown once.
+    { const again=bg.querySelector('#inviteAgain'), drawnAt=Date.now(), early=()=>Date.now()-drawnAt<600; again.hidden=false;
+      again.onclick=()=>{ if(early()) return; const redraw=made; made=false; bg.remove(); openInvite(redraw); };
+      bg.querySelector('#inviteClose').onclick=()=>{ if(!early()) bg.remove(); }; }
+    if(!byHand.length){ btn.className='btn ghost'; const done=bg.querySelector('#inviteClose'); done.className='btn'; done.textContent='Done'; }
+
+    // Everything still to be sent, in one paste — the fallback path a gateway failure
+    // (or "Just a link") always lands on, for one child or several. Once all of it went out, a copy of the lot.
+    const toCopy = byHand.length ? byHand : ok;
+    const share = toCopy.map(r =>
+      (familyWide
         ? `Follow our family's sports journey on Parent Playbook: ${r.link}`
         : `Follow ${r.name}'s season on Parent Playbook: ${r.link}`)
         + (r.code?`\n\nYour code is ${r.code}`:'')
     ).join('\n\n---\n\n');
 
-    btn.textContent = ok.length>1 ? 'Copy the messages' : 'Copy the message';
+    btn.textContent = toCopy.length>1 ? 'Copy the messages' : 'Copy the message';
     btn.disabled=false;
     btn.onclick=async()=>{
       try{ if(!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
@@ -444,13 +734,15 @@ function openAddGoal(existing){
   const lib=goalLibFor(state.activeSportKey||null);
   const grp=t=>lib[t].map(g=>taken.has(g.key)
     ? `<div class="chip" style="opacity:.45;cursor:default" aria-disabled="true" title="Already a goal">${esc(g.label)} ✓</div>`
+    // With no room left they do nothing, and looked as if they would.
+    : !room ? `<div class="chip" style="opacity:.45;cursor:default" aria-disabled="true">${esc(g.label)}</div>`
     : `<div class="chip" role="button" tabindex="0" data-k="${g.key}" data-t="${t}" data-l="${esc(g.label)}">${esc(g.label)}</div>`).join('');
   const bg=sheet(H`<h3>Add a goal</h3>
     <p style="color:var(--muted);font-size:13px;margin:6px 0 0">${room
       ? `Up to ${GOAL_MAX} at a time — room for ${room} more. Focus beats a long list.`
       : `You already have ${GOAL_MAX} active goals. Tick one off on the Growth screen to make room.`}</p>
-    <div class="sec-title" style="margin-top:12px">Skill</div><div class="chipgrid" id="gs">${grp('skill')}</div>
-    <div class="sec-title">Physical</div><div class="chipgrid" id="gp">${grp('physical')}</div>
+    <div class="sec-title" style="margin-top:12px">Skill</div><div class="chipgrid two" id="gs" role="group" aria-label="Skill">${grp('skill')}</div>
+    <div class="sec-title">Physical</div><div class="chipgrid two" id="gp" role="group" aria-label="Physical">${grp('physical')}</div>
     <div class="err" id="goalerr"></div>
     ${room?`<button class="btn" id="save" style="margin-top:16px">Save goal</button>`:''}
     <button class="btn ghost" id="gclose" style="margin-top:${room?'8px':'16px'}">Close</button>`);
@@ -470,8 +762,11 @@ function openAddGoal(existing){
   bg.querySelector('#save').onclick=async(e)=>{
     if(!picks.length){toast('Pick a goal first');return;}
     e.target.innerHTML='<span class="spinner" role="status" aria-label="Loading"></span>';e.target.disabled=true;
-    const sport=(await sb.from('athlete_sports').select('sport_key').eq('athlete_id',state.active.id).eq('is_primary',true).maybeSingle()).data?.sport_key||null;
-    const { error }=await sb.from('goals').insert(picks.map(p=>({athlete_id:state.active.id,type:p.type,sport_key:sport,key:p.key,label:p.label,created_by:state.user.id})));
+    const athleteId=state.active.id;        // the child it was picked for, whoever is open by the time the sport is known
+    // Which sport it is for. When that could not be read the goal was saved all the same, for no sport.
+    const main=await sb.from('athlete_sports').select('sport_key').eq('athlete_id',athleteId).eq('is_primary',true).maybeSingle();
+    const sport=main.data?.sport_key||null;
+    const { error }=main.error ? main : await sb.from('goals').insert(picks.map(p=>({athlete_id:athleteId,type:p.type,sport_key:sport,key:p.key,label:p.label,created_by:state.user.id})));
     // restore the button on failure — bailing out early left it a disabled spinner
     // forever, with no way to retry short of losing the picks
     if(error){ console.error(error); toast('Could not save'); e.target.innerHTML='Save goal'; e.target.disabled=false; return; }
@@ -512,6 +807,8 @@ function openAddMeasure(presetKey){
     const val=parseFloat(bg.querySelector('#mv').value), date=bg.querySelector('#md').value;
     if(isNaN(val)){ errEl.textContent='Enter a value.'; return; }
     if(val<=0){ errEl.textContent='Enter a value greater than zero.'; return; }
+    // A cleared date went to the database as '' and came back as a raw Postgres error.
+    if(!date){ errEl.textContent='Pick a date.'; return; }
     if(date>today){ errEl.textContent="That date is in the future — pick today or earlier."; return; }
     e.target.innerHTML='<span class="spinner" role="status" aria-label="Loading"></span>';e.target.disabled=true;
     const { error }=await sb.from('measurements').insert({athlete_id:state.active.id,metric_key:key,value:val,unit:unit||null,measured_on:date,source:'manual',created_by:state.user.id});
@@ -541,7 +838,7 @@ async function openMeasureHistory(key){
         return H`<div class="mrow measure-history-row">
           <span><b>${esc(fmtMeasure(key,r.value,r.unit))}</b><small>${esc(fmtDate(r.measured_on))} · ${esc(methodLabel(r))}</small></span>
           ${!canEdit?''
-            :rule.kind==='scan'?H`<button class="btn sm ghost" data-measure-scan="1">Part of a body scan · Scans ›</button>`
+            :rule.kind==='scan'?H`<button class="btn sm ghost" data-measure-scan="1">Open in Scans ›</button>`
             :rule.kind==='single'?H`<button class="btn sm ghost" data-measure-delete="${esc(r.id)}">Delete</button>`:''}
         </div>`; }).join('')}</div>`}
     <button class="btn ghost" id="measureHistoryClose" style="margin-top:14px">Close</button>`);
@@ -618,7 +915,8 @@ function openSportEditor(row, onSaved){
     const k=bg.querySelector('#spk');
     if(k) k.querySelectorAll('.chip').forEach(c=>c.onclick=()=>{
       sportKey=c.dataset.k; positions=[]; level='';
-      bg.querySelector('.sheet').innerHTML='<div class="grab"></div>'+draw(); wire();
+      bg.querySelector('.sheet').innerHTML=draw(); wire();
+      const same=bg.querySelector('#spk .on'); if(same) same.focus({preventScroll:true});
     });
     const p=bg.querySelector('#spp');
     if(p) p.querySelectorAll('.chip').forEach(c=>c.onclick=()=>{
@@ -653,12 +951,36 @@ function openSportEditor(row, onSaved){
   wire();
 }
 
-async function setPrimarySport(rowId){
-  // one primary per athlete — clear the others first
-  await sb.from('athlete_sports').update({ is_primary:false }).eq('athlete_id',state.active.id);
-  const { error }=await sb.from('athlete_sports').update({ is_primary:true }).eq('id',rowId);
-  if(error){ console.error(error); toast('Could not update'); return; }
-  toast('Primary sport updated'); renderApp('profile');
+async function setPrimarySport(rowId, star){
+  const athleteId=state.active.id;          // another child can be open by the time a step has to be taken back
+  // One primary per athlete: clear the old one, then set the new one. Neither result used to be
+  // read. A failed second call left the child with no primary sport at all, and a failed first
+  // call followed by a working second left two.
+  // Both are checked now, and a failed second call puts the old primary back. The order is kept
+  // on purpose, though nothing in the schema forbids two for a moment: set first, and a dropped
+  // connection leaves two primaries, which the Profile cannot undo (it offers "Make primary"
+  // only on a sport that is not one). Clear first, and the worst a dropped connection can leave
+  // is none: the Week, Journey and Profile then go by the first sport, and one more tap on the
+  // star puts it right.
+  const { data:was, error:clearError }=await sb.from('athlete_sports').update({ is_primary:false })
+    .eq('athlete_id',athleteId).eq('is_primary',true).select('id');
+  if(clearError){ console.error(clearError); toast('Could not update'); return; }
+  // An update the database refuses, or one for a sport that is no longer there, comes back as
+  // no rows and no error, so no rows is a failure too.
+  const { data, error }=await sb.from('athlete_sports').update({ is_primary:true }).eq('id',rowId).select('id');
+  if(error||!data||!data.length){
+    if(error) console.error(error);
+    // Put the old primary back. The new one is cleared first, in case that change was made and
+    // only its reply was lost, so this can never end with two.
+    const old=was&&was[0]&&was[0].id;
+    if(old){
+      const { error:undoError }=await sb.from('athlete_sports').update({ is_primary:false })
+        .eq('athlete_id',athleteId).neq('id',old);
+      if(!undoError) await sb.from('athlete_sports').update({ is_primary:true }).eq('id',old);
+    }
+    toast('Could not update'); return;
+  }
+  toast('Primary sport updated'); showSaved('profile', !!star && star.isConnected===false);
 }
 
 // Irreversible and total, so it asks for the word to be typed rather than a tap that can
@@ -705,7 +1027,12 @@ function confirmDeleteAccount(){
     // The cascade on guardians already removed the push row; this is here for the
     // browser-side unsubscribe, so a deleted account leaves no live delivery channel.
     await releasePushOnThisDevice();
-    try{ await sb.auth.signOut(); }catch(err){ /* the user is already gone */ }
+    // Nor does anything of theirs stay on this phone: photos, games and ticks still waiting to be sent, which nobody will
+    // ever sign in to send, and a child's profile held for them or still being filled in.
+    const who=state.user&&state.user.id;
+    if(who) await owForget(op=>op.queued_by===who);
+    obClearMyStash(); obReset();
+    await ppSignOut();
     state.user=null; state.athletes=[]; state.active=null; state.ref=null;
     bg.remove();
     toast('Your account and all data have been deleted');
@@ -747,7 +1074,7 @@ function confirmRemoveAthleteAccess(grant){
   const bg=sheet(H`<h3>Remove ${grant.role==='coach'?'coach':'shared'} access?</h3>
     <p>This ends this person's access to ${esc(state.active.first_name)}. Their approved Story contributions stay in the athlete's story. Previously downloaded files or already loaded media cannot be recalled.</p>
     <p>Access to other athletes is unchanged. A new invitation is needed to reconnect.</p>
-    <p id="accessRemoveError" role="alert"></p>
+    <p class="err" id="accessRemoveError" role="alert"></p>
     <button class="btn danger" id="accessRemoveYes">Remove access</button>
     <button class="btn ghost" id="accessRemoveNo">Keep access</button>`);
   const current=()=>bg.isConnected&&state.active?.id===athleteId&&state.user?.id===userId&&state.canEdit!==false;
@@ -759,15 +1086,18 @@ function confirmRemoveAthleteAccess(grant){
       const result=await sb.from('athlete_access').update({revoked_at:new Date().toISOString()})
         .eq('id',grant.id).eq('athlete_id',athleteId).eq('guardian_id',grant.guardian_id).is('revoked_at',null).select('id');
       if(result.error)throw result.error;
-      if(!current())return;
+      if(state.user?.id!==userId)return;
       if(!result.data?.length)throw Error('Access could not be changed. Reload Profile and try again.');
-      bg.remove();toast('Access removed');renderApp('profile');
-    }catch(error){console.error(error);if(current())errorEl.textContent='Could not remove access. Reload Profile or check your connection, then retry.';}
+      // Closed while it was removed, this used to say nothing, whether the access had gone or not.
+      const left=!current();
+      bg.remove();toast('Access removed');showSaved('profile',left);
+    }catch(error){console.error(error);if(state.user?.id===userId)errorEl.textContent='Could not remove access. Reload Profile or check your connection, then retry.';}
     finally{button.disabled=false;}
   };
 }
 
 function confirmRemoveSport(row, name){
+  const athleteId=row.athlete_id||state.active.id;
   const bg=sheet(H`<h3>Remove ${esc(name)}?</h3>
     <p style="color:var(--muted);font-size:14px;margin:8px 0 16px">
       This takes ${esc(name)} off ${esc(state.active.first_name)}'s weekly plan along with its practice schedule.
@@ -781,7 +1111,7 @@ function confirmRemoveSport(row, name){
     if(error){ console.error(error); toast('Could not remove'); e.target.innerHTML='Remove sport'; e.target.disabled=false; return; }
     // never leave the athlete with no primary
     if(row.is_primary){
-      const { data }=await sb.from('athlete_sports').select('id').eq('athlete_id',state.active.id).order('created_at').limit(1);
+      const { data }=await sb.from('athlete_sports').select('id').eq('athlete_id',athleteId).order('created_at').limit(1);
       if(data&&data.length) await sb.from('athlete_sports').update({ is_primary:true }).eq('id',data[0].id);
     }
     bg.remove(); toast('Removed'); renderApp('profile');
@@ -804,10 +1134,10 @@ function openWeekChange(ctx){
     <div class="card app-pad">
       <button class="schedule-choice" data-change-skip="1"><span><b>Take it off this week</b><small>${esc(o.title)} becomes a rest day</small></span><i>›</i></button>
       ${o.moveTo.length?H`<div class="field" style="margin-top:12px"><label>Move it to</label>
-        <div class="chipgrid">${o.moveTo.map(j=>H`<button class="chip" data-change-move="${j}">${esc(DAY_LABELS[j])}</button>`).join('')}</div></div>`
+        <div class="chipgrid" style="grid-template-columns:repeat(3,1fr)">${o.moveTo.map(j=>H`<button class="chip" data-change-move="${j}">${esc(DAY_LABELS[j])}</button>`).join('')}</div></div>`
         :H`<p class="muted-note" style="margin-top:12px">No rest day later this week can take it without landing the evening before a game.</p>`}
       ${o.swapFor.length?H`<div class="field" style="margin-top:12px"><label>Swap it for</label>
-        <div class="chipgrid">${o.swapFor.map(t=>H`<button class="chip" data-change-swap="${esc(t)}">${esc(t)}</button>`).join('')}</div></div>`:''}
+        <div class="chipgrid" style="grid-template-columns:1fr">${o.swapFor.map(t=>H`<button class="chip" data-change-swap="${esc(t)}">${esc(t)}</button>`).join('')}</div></div>`:''}
     </div>
     <div class="err" id="weekChangeErr"></div>`);
   const save=async(btn,change)=>{
@@ -822,7 +1152,7 @@ function openWeekChange(ctx){
       err.textContent=error.code==='23505'?'This week already has a change. Undo that one first.':'Could not save the change.';
       return;
     }
-    bg.remove(); toast('This week is updated'); state.activity=null; renderApp('week');
+    toast('This week is updated'); weekChanged(ctx,btn);
   };
   bg.querySelector('[data-change-skip]').onclick=e=>save(e.currentTarget,{op:'skip'});
   bg.querySelectorAll('[data-change-move]').forEach(b=>b.onclick=()=>save(b,{op:'move',to_day:+b.dataset.changeMove}));
@@ -833,7 +1163,7 @@ async function undoWeekChange(ctx, btn){
   btn.disabled=true;
   const { error }=await sb.from('week_exceptions').delete().eq('athlete_id',state.active.id).eq('week_start',ctx.weekStart);
   if(error){ console.error(error); toast('Could not undo the change'); btn.disabled=false; return; }
-  toast('Back to the plan'); state.activity=null; renderApp('week');
+  toast('Back to the plan'); weekChanged(ctx, btn);
 }
 
 function openPracticeSchedule(sportKey, current, onSaved){
@@ -898,7 +1228,14 @@ function confirmDelete(){
     const { data, error }=await sb.functions.invoke('delete-athlete',{ body:{ athlete_id:a.id } });
     if(error||(data&&data.error)){ toast('Could not delete'); e.target.innerHTML='Yes, delete permanently'; e.target.disabled=false; return; }
     const familyId=a.family_id;
-    bg.remove(); await loadAthletes();
+    // The sheet can have been closed while it was deleted, and another child opened since.
+    const left=bg.isConnected===false;
+    if(!left) bg.remove();
+    if(typeof owForget==='function') await owForget(op=>(op.athlete_id||(op.row&&op.row.athlete_id))===a.id);
+    // The child is gone whether or not the list can be read again. When it could not be, nothing was said at all and the
+    // deleted child stayed on the screen.
+    try{ await loadAthletes(); }
+    catch(err){ console.error(err); state.athletes=state.athletes.filter(x=>x.id!==a.id); }
     if(state.athletes.length===0){
       state.active=null; toast('Deleted');
       // Keep the household. renderOnboarding() runs the `create` flow, which sets
@@ -907,7 +1244,13 @@ function confirmDelete(){
       if(familyId){ obReset({ mode:'addChild', familyId }); return obStep(); }
       return renderOnboarding();
     }
-    state.active=state.athletes[0]; toast('Deleted'); renderApp('week');
+    toast('Deleted');
+    // Finishing late, this opened the first child over whichever one the parent had gone on to, and what they were
+    // filling in by then was saved on the wrong one.
+    if(state.active && state.active.id!==a.id) return showSaved('profile', left);
+    state.active=state.athletes[0];
+    // Account and Your training are the parent's own. Every other section is the deleted child's.
+    if(!(left && ['account','adult'].includes(state.shownTab))) renderApp('week');
   };
 }
 

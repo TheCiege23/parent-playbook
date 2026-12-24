@@ -12,7 +12,10 @@
 //   - it never takes an address from the request body: the recipient is whatever is stored on the invite row,
 //     which only an editor could have set;
 //   - a failed send is reported, never swallowed, because a silent failure looks exactly like a delivered email;
-//   - database and runtime error text is not echoed to the caller.
+//   - database and runtime error text is not echoed to the caller;
+//   - it is not a free mailer: a caller, a recipient and an invite each have a send limit, and a stored name that
+//     carries a link is left out of the subject and body. Those rules are shared with the text message and live in
+//     ../_shared/invite-guard.mjs.
 //
 // An invite with a code carries it, as the text message does: the recipient is asked for six digits "from the
 // email", and until 2026-09-16 the email had none. The code is the one thing taken from the body, and it is sent
@@ -36,6 +39,14 @@ export function escapeHtml(value) {
 
 import { callerCanEditAthlete } from '../_shared/invite-access.mjs';
 import { inviteCodeMatches } from '../_shared/invite-code.mjs';
+import { bareAddress, claimInviteSend, cleanName, mailboxOf, LIMITS } from '../_shared/invite-guard.mjs';
+
+// What the caller is told when a send limit is reached. The app shows it inside "Couldn't send automatically (…)".
+const LIMIT_MESSAGE = Object.freeze({
+  caller: `You have reached the limit of ${LIMITS.caller} invite emails in 24 hours.`,
+  recipient: 'This address has had as many invite emails as we send to one address in 24 hours.',
+  invite: `This invite has reached the limit of ${LIMITS.invite} emails.`,
+});
 
 // The code as the email shows it. Built here rather than in the template so that the template the site serves and
 // the function deployed can change in either order: an older function fills this with nothing, and an older
@@ -49,7 +60,7 @@ export function codeBlockHtml(code) {
     + '</td></tr></table>';
 }
 
-export function createSendInviteHandler({ callerClient, db, fetch: fetchImpl = globalThis.fetch, env = {}, now = () => new Date() } = {}) {
+export function createSendInviteHandler({ callerClient, db, fetch: fetchImpl = globalThis.fetch, env = {}, now = () => new Date(), log = (...args) => console.error(...args) } = {}) {
   if (typeof callerClient !== 'function' || !db || typeof fetchImpl !== 'function') throw new TypeError('createSendInviteHandler needs callerClient, db and fetch');
   const siteUrl = env.SITE_URL || 'https://playbookbp.com';
 
@@ -93,6 +104,10 @@ export function createSendInviteHandler({ callerClient, db, fetch: fetchImpl = g
       // user could mail any invite to its recipient.
       if (!(await callerCanEditAthlete(caller, invite.athlete_id, user.id))) return json({ error: 'forbidden' }, 403);
 
+      // The one form of the address that is counted and sent to. See bareAddress().
+      const to = bareAddress(invite.invited_email);
+      if (!to) return json({ error: 'unsupported_address', message: 'That is not an email address we can send to.' }, 400);
+
       // Checked after the gate above, so only an editor learns whether a code fits. An invite issued before codes
       // existed has no hash, asks its recipient for nothing, and is mailed without one.
       const code = invite.code_hash ? String(body?.code ?? '').trim() : null;
@@ -105,8 +120,13 @@ export function createSendInviteHandler({ callerClient, db, fetch: fetchImpl = g
 
       const key = env.RESEND_API_KEY;
       if (!key) {
+        // Which secret is missing is for whoever runs the project, not for the parent holding the phone, so it goes
+        // to the log, as send-invite-sms does. The app shows this message beside its own "copy the link" fallback;
+        // it keeps the code so a screenshot still says what to look for.
+        log('send-invite: not configured. Missing RESEND_API_KEY. This is an EDGE FUNCTION secret on the Supabase '
+          + 'project; setting it on the web host does nothing, because this code does not run there.');
         return json({ error: 'email_not_configured',
-          message: 'RESEND_API_KEY is not set on this project, so the invite email cannot be sent. The link itself still works — copy it instead.' }, 503);
+          message: 'Email is not set up yet: email_not_configured. The link itself still works. Copy it instead.' }, 503);
       }
 
       const [{ data: athlete }, { data: guardian }] = await Promise.all([
@@ -120,8 +140,11 @@ export function createSendInviteHandler({ callerClient, db, fetch: fetchImpl = g
       const age = athlete?.birthdate ? Math.floor((now().getTime() - new Date(athlete.birthdate).getTime()) / 31557600000) : null;
       // An account with no display name has nobody to name. A stand-in such as "A parent" cut to its first word read
       // "A invited you…", so such an invite says "You're invited" instead.
-      const inviterFull = (guardian?.display_name || '').trim();
-      const inviterFirst = inviterFull ? inviterFull.split(/\s+/)[0] : '';
+      // Both names are free text their owner typed, and they go into the subject and body of mail sent from our
+      // domain. cleanName() returns nothing for one that carries a link or a phone number, and the same neutral
+      // wording takes over. Escaping, further down, is a separate matter: it keeps a name from being markup.
+      const inviterFull = cleanName(guardian?.display_name);
+      const inviterFirst = inviterFull.split(' ')[0];
       const inviteUrl = siteUrl + '/?invite=' + encodeURIComponent(invite.token);
       const expires = new Date(invite.expires_at).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
       const familyWide = invite.scope === 'family' && invite.role !== 'coach';
@@ -130,7 +153,7 @@ export function createSendInviteHandler({ callerClient, db, fetch: fetchImpl = g
         const { count } = await db.from('athletes').select('id', { count: 'exact', head: true }).eq('family_id', athlete.family_id);
         childCount = Math.max(1, count || 1);
       }
-      const athleteFirst = athlete?.first_name || 'their athlete';
+      const athleteFirst = cleanName(athlete?.first_name) || 'their athlete';
       const athleteDetails = [age != null ? `${age} years old` : '', sport?.name ? `plays ${sport.name}` : ''].filter(Boolean).join(' and ');
       const inviteHeadline = familyWide
         ? (inviterFirst ? `${inviterFirst} wants you to follow the family's sports journey.` : "You're invited to follow the family's sports journey.")
@@ -173,16 +196,25 @@ export function createSendInviteHandler({ callerClient, db, fetch: fetchImpl = g
         : (inviterFirst ? `${inviterFirst} wants you to follow ${athleteFirst}'s season` : `You're invited to follow ${athleteFirst}'s season`);
       const from = env.INVITE_FROM || 'Parent Playbook <hello@send.playbookbp.com>';
 
+      // The last thing before the gateway, so nothing above can use up an allowance without an email being tried.
+      // From here on the send is counted, whatever the gateway answers.
+      const claim = await claimInviteSend({ db, channel: 'email', secret: key, userId: user.id, inviteId: invite.id, destination: mailboxOf(to), now, log });
+      if (!claim.ok) {
+        return claim.limit
+          ? json({ error: 'rate_limited', limit: claim.limit, message: LIMIT_MESSAGE[claim.limit] }, 429)
+          : json({ error: 'limit_unavailable', message: 'The sending limit could not be checked just now, so the email was not sent.' }, 503);
+      }
+
       const response = await fetchImpl('https://api.resend.com/emails', {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ from, to: [invite.invited_email], subject, html, reply_to: 'support@playbookbp.com' }),
+        body: JSON.stringify({ from, to: [to], subject, html, reply_to: 'support@playbookbp.com' }),
       });
       const out = await response.json().catch(() => ({}));
       // Never swallow this. A silent failure looks identical to a delivered email, and the parent sits waiting
       // for a grandparent who never got anything.
       if (!response.ok) return json({ error: 'send_failed', status: response.status }, 502);
-      return json({ ok: true, id: out?.id ?? null, to: invite.invited_email });
+      return json({ ok: true, id: out?.id ?? null, to });
     } catch {
       return json({ error: 'internal_error' }, 500);
     }

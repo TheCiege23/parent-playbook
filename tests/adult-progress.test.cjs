@@ -141,7 +141,7 @@ test('weight readings sit at their dates, and the sheet keeps its own gate and i
   const src = read('js/adult-progress.js');
   assert.match(src, /async function openAdultProgress\(\)\{\n  if \(adultTrainingOff\(\)\) return;/);
   assert.match(src, /const named = html => titleId \? html\.replace\('<h3>', '<h3 id="' \+ titleId \+ '">'\) : html;/);
-  assert.equal((src.match(/card\.innerHTML = '<div class="grab"><\/div>' \+ named\(/g) || []).length, 2, 'both the result and the unavailable message keep the name');
+  assert.equal((src.match(/card\.innerHTML = named\(/g) || []).length, 2, 'both the result and the unavailable message keep the name');
 });
 
 test('more than a page of readings comes back whole and in order', async () => {

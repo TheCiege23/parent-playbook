@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
-const EXPECTED_CACHE = 'pp-v156';
+const EXPECTED_CACHE = 'pp-v157';
 const required = [
   ['/', /Parent Playbook/i],
   ['/sw.js', new RegExp(`const CACHE = ['"]${EXPECTED_CACHE}['"]`)],
@@ -14,6 +14,7 @@ const required = [
   ['/css/body-insights.css', /bi-page/],
   ['/youth-basketball-practice-plan', /45-minute basketball practice plan/],
   ['/sitemap.xml', /playbookbp\.com\/coaches</],
+  ['/robots.txt', /Sitemap: https:\/\/playbookbp\.com\/sitemap\.xml/],
   ['/img/apple-touch-icon.png', /PNG/],
   ['/company-sdk-demo', /Company SDK demo/],
   ['/friday-demo', /Body intelligence that stays connected/],
@@ -137,14 +138,82 @@ async function run(baseValue, options = {}) {
   };
 }
 
+// ---- the backend behind the pages ----
+// Every check above is a static file, and static files go on being served when nobody can sign in: accounts
+// and data live in a separate backend. In December 2026 that backend sat paused for days while this check
+// reported success every six hours. So the monitor asks the backend too.
+//
+// The address and the key are read from the deployed /js/core.js. They are the public ones every visitor's
+// browser already uses, so this needs no secret, and it asks the backend the live site actually points at
+// rather than one named in a second place that could drift.
+function backendTarget(source) {
+  const url = (/^const SUPABASE_URL\s*=\s*"(https?:\/\/[^"\s]+)";/m.exec(source) || [])[1];
+  const key = (/^const SUPABASE_KEY\s*=\s*"([A-Za-z0-9._-]+)";/m.exec(source) || [])[1];
+  return url && key ? { url: url.replace(/\/+$/, ''), key } : null;
+}
+
+async function backend(baseValue, options = {}) {
+  const base = normalizeBase(baseValue);
+  const settleAttempts = options.settleAttempts ?? SETTLE_ATTEMPTS;
+  const settleDelayMs = options.settleDelayMs ?? SETTLE_DELAY_MS;
+  const out = { schema: 'PP_BACKEND_HEALTH_V1', base: base.origin, ok: false };
+  let target;
+  try {
+    const { response, body } = await request(base, '/js/core.js');
+    if (response.status !== 200) return { ...out, error: '/js/core.js answered ' + response.status + ', so the backend address could not be read' };
+    target = backendTarget(body);
+  } catch (error) {
+    return { ...out, error: 'could not read /js/core.js: ' + error.message };
+  }
+  if (!target) return { ...out, error: 'the deployed /js/core.js does not name a backend address and key' };
+  out.host = new URL(target.url).host;
+  // Two services with one address. The sign-in service's own health route, and one row of the list of sports, which
+  // every visitor may read: signing in can work while the database behind it answers nothing, and then the app is as
+  // empty as if it were paused. A paused project does not answer at all (its name stops resolving) or answers with an
+  // error status; a healthy one answers 200.
+  const asks = [
+    ['the sign-in service', '/auth/v1/health', () => true],
+    ['the database', '/rest/v1/sports?select=key&limit=1', text => { try { return JSON.parse(text).length === 1; } catch { return false; } }],
+  ];
+  for (let attempt = 0; attempt <= settleAttempts; attempt++) {
+    if (attempt) await delay(settleDelayMs);
+    let name;
+    try {
+      delete out.error;
+      for (const [service, route, good] of asks) {
+        name = service;
+        const response = await fetch(target.url + route, {
+          redirect: 'manual',
+          headers: { apikey: target.key, 'user-agent': 'ParentPlaybook-Deployment-Smoke/1.0' },
+        });
+        const text = await response.text();
+        out.status = response.status;
+        if (response.status !== 200) out.error = name + ' answered ' + response.status;
+        else if (!good(text)) out.error = name + ' answered without the row it was asked for';
+        if (out.error) break;
+      }
+      if (!out.error) { out.ok = true; break; }
+    } catch (error) {
+      out.status = null;
+      out.error = name + ' did not answer: ' + ((error.cause && error.cause.code) || error.message);
+    }
+  }
+  if (!out.ok) out.note = 'Pages can still load while this fails, but nobody can sign in or read their data. Check the Supabase project is running (a paused project fails exactly like this).';
+  return out;
+}
+
 if (require.main === module) {
-  run(process.argv[2] || 'https://playbookbp.com/').then(result => {
+  const args = process.argv.slice(2);
+  const backendOnly = args.includes('--backend');
+  const target = args.find(a => !a.startsWith('--')) || 'https://playbookbp.com/';
+  const schema = backendOnly ? 'PP_BACKEND_HEALTH_V1' : 'PP_DEPLOYMENT_SMOKE_V1';
+  (backendOnly ? backend(target) : run(target)).then(result => {
     console.log(JSON.stringify(result, null, 2));
     process.exitCode = result.ok ? 0 : 1;
   }).catch(error => {
-    console.error(JSON.stringify({ schema: 'PP_DEPLOYMENT_SMOKE_V1', ok: false, error: error.message }, null, 2));
+    console.error(JSON.stringify({ schema, ok: false, error: error.message }, null, 2));
     process.exitCode = 1;
   });
 }
 
-module.exports = { EXPECTED_CACHE, SETTLE_ATTEMPTS, SETTLE_DELAY_MS, required, forbidden, normalizeBase, run };
+module.exports = { EXPECTED_CACHE, SETTLE_ATTEMPTS, SETTLE_DELAY_MS, required, forbidden, normalizeBase, run, backend, backendTarget };

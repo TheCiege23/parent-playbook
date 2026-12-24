@@ -3,8 +3,9 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<meta name="color-scheme" content="light dark" />
-<meta name="supported-color-schemes" content="light dark" />
+<meta name="color-scheme" content="light only" />
+<meta name="supported-color-schemes" content="light only" />
+<meta name="robots" content="noindex" />
 <title>You've been invited — Parent Playbook</title>
 <!--
   NOT a Supabase auth template. supabase/functions/send-invite fills it and sends it through Resend,
@@ -97,6 +98,10 @@
             {{code_block}}
             <div style="height:14px;line-height:14px;font-size:14px;">&nbsp;</div>
             <div style="font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:21px;color:#6C6A63;mso-line-height-rule:exactly;">This link expires {{expires_human}}, and {{inviter_first}} can remove your access at any time.</div>
+            <div style="height:14px;line-height:14px;font-size:14px;">&nbsp;</div>
+            <div style="font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:21px;color:#6C6A63;mso-line-height-rule:exactly;">Button not working? Paste this into your browser:</div>
+            <div style="height:6px;line-height:6px;font-size:6px;">&nbsp;</div>
+            <div style="font-family:'Courier New',Courier,monospace;font-size:12px;line-height:19px;color:#0E3B31;word-break:break-all;mso-line-height-rule:exactly;"><a href="{{invite_url}}" style="color:#0E3B31;text-decoration:underline;">{{invite_url}}</a></div>
           </td>
         </tr>
 

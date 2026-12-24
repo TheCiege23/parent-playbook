@@ -135,7 +135,7 @@ async function calendarPlanFor(athlete){
     sb.from('athlete_sports').select('*').eq('athlete_id', athlete.id),
     sb.from('goals').select('*').eq('athlete_id', athlete.id).eq('status', 'active').order('created_at'),
     sb.from('schedule_exceptions').select('on_date,kind').eq('athlete_id', athlete.id).gte('on_date', from).lte('on_date', to),
-    sb.from('measurements').select('metric_key,value,measured_on').eq('athlete_id', athlete.id).eq('metric_key', 'height').order('measured_on', { ascending:false }).limit(12),
+    sb.from('measurements').select('metric_key,value,measured_on').eq('athlete_id', athlete.id).eq('metric_key', 'height').order('measured_on', { ascending:false }).order('created_at', { ascending:false }).limit(HEIGHTS_READ),
     // Missing on a database the week-changes migration has not reached; then there are simply no changes.
     sb.from('week_exceptions').select('week_start,op,from_day,from_title,to_day,replacement_title').eq('athlete_id', athlete.id).gte('week_start', from).lte('week_start', to),
   ]);
@@ -205,10 +205,16 @@ function calendarToken(){
 // reason. Those are retried after 1, 2 and 4 seconds; anything else is returned as it came.
 async function calendarApi(token, method, path, body){
   for (let attempt = 0; ; attempt++) {
-    const res = await fetch(GOOGLE_CALENDAR_API + path, {
-      method, headers:{ Authorization:'Bearer ' + token, ...(body ? { 'Content-Type':'application/json' } : {}) },
-      body:body ? JSON.stringify(body) : undefined,
-    });
+    let res;
+    try {
+      res = await fetch(GOOGLE_CALENDAR_API + path, {
+        method, headers:{ Authorization:'Bearer ' + token, ...(body ? { 'Content-Type':'application/json' } : {}) },
+        body:body ? JSON.stringify(body) : undefined,
+      });
+    } catch (e) {
+      // The sheet shows these words, and the browser's own are "Failed to fetch".
+      throw Object.assign(new Error('Google Calendar did not answer. Check your connection and try again.'), { cause:e });
+    }
     const data = res.status === 204 ? null : await res.json().catch(() => null);
     const limited = res.status === 429 || (res.status === 403 && /rate ?limit/i.test(JSON.stringify((data && data.error) || '')));
     if (!limited || attempt >= 3) return { status:res.status, data };

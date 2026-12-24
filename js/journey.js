@@ -6,7 +6,9 @@ const SPORT_EMOJI={football:'🏈',soccer:'⚽',basketball:'🏀',volleyball:'�
   swimming:'🏊',golf:'⛳',wrestling:'🤼',lacrosse:'🥍',general:'🏅'};
 function sportEmojiFor(sportKey){ return SPORT_EMOJI[sportKey]||SPORT_EMOJI.general; }
 // Per-sport accent gradient for headers — football keeps the brand green,
-// every other sport gets its own tint. All chosen dark enough for white text.
+// every other sport gets its own tint. The tints alone were not dark enough for white text at the light end
+// (3.4:1 to 4.3:1 for football, the default, basketball and dance), so every one is drawn under a thin ink
+// wash, which brings the lightest of them to about 6:1 without changing which sport is which.
 const SPORT_COLOR={
   football:['#0E3B31','#17936F'], soccer:['#2f6db0','#1e4e86'], basketball:['#c65a1e','#9a4413'],
   baseball:['#26428f','#1a2e66'], softball:['#0f766e','#0b5651'], volleyball:['#5b46b3','#3f3088'],
@@ -15,7 +17,7 @@ const SPORT_COLOR={
   hockey:['#33507f','#233a5e'], swimming:['#0e7d99','#0a5c70'], golf:['#2f7d3a','#215c2b'],
   wrestling:['#8a3a3a','#652929'], lacrosse:['#0f7d73','#0a5c55'], general:['#0E3B31','#17936F'] };
 function sportColors(sportKey){ return SPORT_COLOR[sportKey]||SPORT_COLOR.general; }
-function sportGradient(sportKey){ const c=sportColors(sportKey); return 'linear-gradient(135deg,'+c[0]+','+c[1]+' 78%)'; }
+function sportGradient(sportKey){ const c=sportColors(sportKey); return 'linear-gradient(rgba(4,18,14,.28),rgba(4,18,14,.28)),linear-gradient(135deg,'+c[0]+','+c[1]+' 78%)'; }
 // A subtle, license-free per-sport watermark: the sport's emoji tiled at low
 // opacity as an inline SVG data URI. Adapts to each child's sport automatically.
 function sportPattern(emoji){
@@ -35,10 +37,12 @@ function gameResult(g){
     return g.our_score>g.their_score?'win':g.our_score<g.their_score?'loss':'tie';
   return 'na';
 }
-function fmtDate(d){ if(!d) return ''; const dt=new Date(d+'T00:00:00'); return dt.toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}); }
 function mediaThumbInner(m,url,cls){
-  if(!url) return `<div class="${cls}" style="display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:10px">…</div>`;
-  if(m.kind==='video') return `<video class="${cls}" src="${esc(url)}#t=0.1" preload="metadata" muted playsinline></video><span class="play">▶</span>`;
+  // Each of these sits inside a button, and a button is named by what is in it. A video has no alt text and the
+  // play mark is a bare triangle, so a video in the gallery was announced as "black right-pointing triangle, button".
+  const when=m.taken_on?' from '+fmtDate(m.taken_on):'';
+  if(!url) return `<div class="${cls}" role="img" aria-label="${esc((m.kind==='video'?'Video':'Photo')+when+', not loaded')}" style="display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:10px">…</div>`;
+  if(m.kind==='video') return `<video class="${cls}" src="${esc(url)}#t=0.1" preload="metadata" muted playsinline aria-label="${esc(m.caption?'Video: '+m.caption:'Journey video'+when)}"></video><span class="play" aria-hidden="true">▶</span>`;
   // An uncaptioned photo still needs a real accessible name — it's the primary
   // content of this screen, not decoration, so alt="" would wrongly hide it
   // from a screen reader entirely.
@@ -59,10 +63,14 @@ function mediaThumbInner(m,url,cls){
 // Which sport tab is showing. Null = the athlete's primary.
 let JRN_SPORT = null;
 
-function seasonOf(g){ return (g && g.season) ? g.season : 'Undated'; }
+// The heading over games whose season was left blank. It was "Undated", over games that each show their date.
+const NO_SEASON = 'Season not set';
+function seasonOf(g){ return (g && g.season) ? g.season : NO_SEASON; }
 // season is free text, so the only sane default is whatever they typed last. Without
 // this every game after the first starts blank and the grouping quietly falls apart.
-function jrnLastSeason(){ return (state && state.jrnSeason) || ''; }
+// It is the open child's own. After switching children it was the last child's until the Journey had been opened, which
+// with no signal it cannot be: a game logged at the field was filed under a sister's season.
+function jrnLastSeason(){ return (state && state.active && state.jrnSeasonOf===state.active.id && state.jrnSeason) || ''; }
 
 // Merge games and milestones into one date-ordered column. Two record types, one
 // column, because that is how the year actually happened.
@@ -75,19 +83,52 @@ function jrnTimeline(games, miles){
   return rows;
 }
 
+// Which season group each milestone is drawn under: the one whose games bracket its date, else the season
+// nearest to it in time. They used to be drawn only inside a bracket, so a milestone dated after the last game
+// (today is the default date) was saved, announced as added, and then shown nowhere.
+function jrnMilestoneSeasons(seasons, span, miles){
+  const out={}; (seasons||[]).forEach(sn=>{ out[sn]=[]; });
+  if(!seasons||!seasons.length) return out;
+  const day=s=>{ const t=Date.parse(String(s||'')+'T00:00:00Z'); return isNaN(t)?null:t; };
+  const dated=seasons.filter(sn=>span&&span[sn]);
+  (miles||[]).forEach(m=>{
+    const t=day(m.milestone_date);
+    let home=null;
+    if(t!=null){
+      let best=Infinity;
+      for(const sn of dated){
+        const lo=day(span[sn].lo), hi=day(span[sn].hi);
+        const gap = t<lo ? lo-t : (t>hi ? t-hi : 0);
+        if(gap<best){ best=gap; home=sn; }
+      }
+    }
+    out[home||seasons[seasons.length-1]].push(m);
+  });
+  return out;
+}
+
 async function screenJourney(){
   logUsageEvent('view_journey');
   const a=state.active;
   const weekStart=isoDay(mondayOfThisWeek()), weekEnd=dateForDayIndex(6);
-  const [{data:sports},{data:games},{data:miles},{data:media},{data:sessions},{data:measures},{data:goals}] = await Promise.all([
+  const loaded = await Promise.all([
     sb.from('athlete_sports').select('*').eq('athlete_id',a.id),
-    sb.from('games').select('*').eq('athlete_id',a.id).order('game_date',{ascending:false}),
-    sb.from('milestones').select('*').eq('athlete_id',a.id).order('milestone_date',{ascending:false}),
+    // Two on the same day (a tournament, a height typed again to correct it): the one entered last comes first. Left to
+    // the day alone the database picks, and could pick differently next time. The same goes for every "latest" read.
+    sb.from('games').select('*').eq('athlete_id',a.id).order('game_date',{ascending:false}).order('created_at',{ascending:false}),
+    sb.from('milestones').select('*').eq('athlete_id',a.id).order('milestone_date',{ascending:false}).order('created_at',{ascending:false}),
     sb.from('media').select('*').eq('athlete_id',a.id).order('created_at',{ascending:false}),
     sb.from('sessions').select('done_on,title').eq('athlete_id',a.id).gte('done_on',weekStart).lte('done_on',weekEnd),
-    state.canEdit===false ? Promise.resolve({data:[]}) : sb.from('measurements').select('metric_key,value,unit,measured_on').eq('athlete_id',a.id).order('measured_on',{ascending:false}).limit(1),
+    state.canEdit===false ? Promise.resolve({data:[]}) : sb.from('measurements').select('metric_key,value,unit,measured_on').eq('athlete_id',a.id).order('measured_on',{ascending:false}).order('created_at',{ascending:false}).limit(1),
     state.canEdit===false ? Promise.resolve({data:[]}) : sb.from('goals').select('label').eq('athlete_id',a.id).eq('status','active').order('created_at').limit(1),
   ]);
+  // supabase-js hands back {error}; it does not throw. Unchecked, a dropped connection drew this screen as an
+  // empty record, "Log the first game" and all, for a family with seasons of games, and the next tap logged a
+  // duplicate. The record itself has to load or the screen says it could not; the three summary numbers under
+  // it are allowed to be missing.
+  for(const r of loaded.slice(0,4)) if(r && r.error) throw r.error;
+  for(const r of loaded.slice(4)) if(r && r.error) console.error(r.error);
+  const [{data:sports},{data:games},{data:miles},{data:media},{data:sessions},{data:measures},{data:goals}] = loaded;
   const primary = sports?.find(s=>s.is_primary)||sports?.[0];
   state.athleteSports = sports || [];
   // loadRole() already resolves both direct athlete access and household membership.
@@ -132,15 +173,23 @@ async function screenJourney(){
   const since = years.length?Math.min(...years.map(Number)):null;
   const photoCount=(media||[]).length;
   const seasons=[...new Set(myGames.map(seasonOf))];
-  state.jrnSeason = seasons.find(x=>x!=='Undated') || '';
+  const named=seasons.filter(x=>x!==NO_SEASON);
+  state.jrnSeason = named[0] || ''; state.jrnSeasonOf = a.id;
+
+  // Every milestone gets exactly one season group (see jrnMilestoneSeasons).
+  const seasonSpan={};
+  seasons.forEach(sn=>{ const d=myGames.filter(g=>seasonOf(g)===sn).map(g=>g.game_date).filter(Boolean).sort();
+    if(d.length) seasonSpan[sn]={ lo:d[0], hi:d[d.length-1] }; });
+  const milesBySeason=jrnMilestoneSeasons(seasons, seasonSpan, myMiles);
 
   // ---- empty state: the one screen allowed to be sentimental ----
   if(!(games||[]).length && !(miles||[]).length){
     $("#screen").innerHTML = H`
       ${topBar('Journey')}
       <div class="app-pad" style="padding-top:6px">
+        <p id="owBadge" class="ow-queued" role="status" style="margin:0 0 12px" hidden></p>
         ${playbookPath('journey')}
-        <button class="btn ghost" id="athleteStory">Hall of Fame, highlights &amp; résumé →</button>
+        <button class="btn ghost" id="athleteStory" style="margin-bottom:14px">Hall of Fame, highlights &amp; résumé →</button>
         <div class="jrn-empty">
           <div class="k">${esc(a.first_name)}'s journey</div>
           <h2>Nothing here yet — and that's the point.</h2>
@@ -192,12 +241,12 @@ async function screenJourney(){
   $("#screen").innerHTML = H`
     ${topBar(`${total} game${total===1?'':'s'}${since?` · since ${since}`:''}`)}
     <div class="app-pad" style="padding-top:6px">
-
+      <p id="owBadge" class="ow-queued" role="status" style="margin:0 0 12px" hidden></p>
       ${playbookPath('journey')}
       <button class="btn ghost" id="athleteStory" style="margin-bottom:16px">Hall of Fame, highlights &amp; résumé →</button>
 
       <div class="journey-bridge">
-        <div><span>Week</span><b>${(sessions||[]).length}</b><small>sessions done</small></div>
+        <div><span>Week</span><b>${(sessions||[]).length}</b><small>session${(sessions||[]).length===1?'':'s'} done</small></div>
         ${canEdit?`<div><span>Growth</span><b>${(measures||[])[0]?esc(fmtMeasure((measures||[])[0].metric_key,(measures||[])[0].value,(measures||[])[0].unit)):'—'}</b><small>${(measures||[])[0]?esc(metricName((measures||[])[0].metric_key)):'no measurement yet'}</small></div>`:''}
         ${canEdit?`<div><span>Goal</span><b class="text-value">${(goals||[])[0]?esc((goals||[])[0].label):'Choose one'}</b><small>shapes the plan</small></div>`:''}
       </div>
@@ -211,7 +260,7 @@ async function screenJourney(){
         <div class="tex"></div>
         <div style="position:relative">
           <div class="k">${esc(a.first_name)}'s ${esc(sportName)}</div>
-          <h2 style="font-size:22px;margin:6px 0 2px">${total} game${total===1?'':'s'}${seasons.length?`. ${seasons.length} season${seasons.length===1?'':'s'}.`:''}</h2>
+          <h2 style="font-size:22px;margin:6px 0 2px">${total} game${total===1?'':'s'}${named.length?`. ${named.length} season${named.length===1?'':'s'}.`:''}</h2>
         </div>
         <div class="rec">
           <div class="b"><b>${rec.win}</b><span>Wins</span></div>
@@ -221,7 +270,7 @@ async function screenJourney(){
         </div>
       </div>
 
-      ${canEdit?H`<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:14px">
+      ${canEdit?H`<div class="jrn-add">
         <button class="btn sm" id="logGame">＋ Game</button>
         <button class="btn sm amber" id="addMile">＋ Milestone</button>
         <button class="btn sm ghost" id="addMedia">＋ Media</button>
@@ -229,13 +278,7 @@ async function screenJourney(){
 
       ${seasons.length?seasons.map(sn=>{
         const inSeason=myGames.filter(g=>seasonOf(g)===sn);
-        // Milestones fall into the season whose games bracket their date; anything
-        // outside every season window lands in the last group rather than vanishing.
-        const dates=inSeason.map(g=>g.game_date).filter(Boolean);
-        const lo=dates.length?dates[dates.length-1]:null, hi=dates.length?dates[0]:null;
-        const mine=myMiles.filter(m=>lo&&hi ? (m.milestone_date>=lo&&m.milestone_date<=hi)
-                                           : sn===seasons[seasons.length-1]);
-        const rows=jrnTimeline(inSeason, mine);
+        const rows=jrnTimeline(inSeason, milesBySeason[sn]||[]);
         // The season's record, inline in the header. A parent scanning a season wants
         // "5 – 2 – 1" before they want eight individual scores.
         const rec = inSeason.reduce((t,g)=>{ const r=gameResult(g);

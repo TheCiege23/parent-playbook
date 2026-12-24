@@ -7,6 +7,39 @@
 // REBALANCES into the next open day instead of turning red, and the streak counts
 // weeks, never days — a day-level streak makes a rest day read as a loss, which is the
 // opposite of everything else this app says.
+
+// ---- the week's reads, checked, and kept for when there is no signal ----
+// screenWeek() used to look at the error of only one of its six reads. On a dropped connection
+// the other five came back empty and were drawn as the truth: a child with no sport, a generic
+// plan and no ticks, which was then saved over the good offline snapshot. Ticking a day with no
+// signal did exactly that every time, because it redraws the Week. Now a read that fails stops
+// the screen (renderApp shows Retry), and the last full set of reads is kept here so the Week
+// can still be drawn from it, with the tick just made, while there is no signal.
+let WEEK_READS=null;
+function weekReadsKept(athleteId, weekStart){
+  const k=WEEK_READS;
+  // Only for the same account, child and week they were read for.
+  return (k && !navigator.onLine && k.user===state.user?.id && k.athlete===athleteId && k.weekStart===weekStart) ? k.reads : null;
+}
+function weekReadsCheck(reads, athleteId, weekStart){
+  // The sixth read, the parent's own change to a week, may be refused: until its migration
+  // reaches a database the table is not there, and the screen leaves the Change button out
+  // (see weekChangesAvailable). No answer at all, an error with no code, is a failed read.
+  const failed=reads.find((r,i)=>r&&r.error&&(i<5||!r.error.code));
+  if(failed) throw failed.error;
+  // Kept only for someone who can change the week. With no signal the role cannot be checked
+  // (it is assumed to be a parent's), and family view must never be drawn with tick buttons.
+  WEEK_READS = state.canEdit===false ? null : { user:state.user?.id, athlete:athleteId, weekStart, reads };
+}
+// A tick made or undone with no signal, written into the kept reads so the redraw shows it.
+// The change itself is in the outbox (js/offline.js); this is only what the screen draws from.
+function weekNoteTick(athleteId, date, title, on){
+  const k=WEEK_READS; if(!k || k.user!==state.user?.id || k.athlete!==athleteId || !k.reads[2]) return;
+  const rows=(k.reads[2].data||[]).filter(r=>!(r.done_on===date && r.title===title));
+  if(on) rows.push({ done_on:date, title });
+  k.reads[2]={ ...k.reads[2], data:rows };
+}
+
 async function screenWeek(){
   logUsageEvent('view_week');
   const a=state.active; const age=ageFrom(a.birthdate);
@@ -15,7 +48,9 @@ async function screenWeek(){
   // Calendar weeks back, not epoch milliseconds: see mondayWeeksBack(). Fetching from the
   // wrong Monday would drop the oldest week's sessions and cut the streak short.
   const histFrom=isoDay(mondayWeeksBack(26));
-  const [{data:sports},{data:goals},{data:histRows},{data:cancelRows},{data:heightRows},{data:changeRows,error:changeError}] = await Promise.all([
+  // With no signal: what this week last read in full, plus any tick made since. See weekReadsKept().
+  const kept=weekReadsKept(a.id, weekStart);
+  const reads = kept || await Promise.all([
     sb.from('athlete_sports').select('*').eq('athlete_id',a.id),
     // order explicitly: goals[0] drives the big "This week's focus" headline, and
     // unordered Postgres rows made it change between page loads
@@ -28,11 +63,13 @@ async function screenWeek(){
       .gte('on_date',histFrom).lte('on_date',weekEnd),
     // Height history — the only measurement that changes the plan. See growthSignal().
     sb.from('measurements').select('metric_key,value,measured_on').eq('athlete_id',a.id)
-      .eq('metric_key','height').order('measured_on',{ascending:false}).limit(12),
+      .eq('metric_key','height').order('measured_on',{ascending:false}).order('created_at',{ascending:false}).limit(HEIGHTS_READ),
     // A parent's one change per week, for this week's plan and for the streak. See applyWeekChange().
     sb.from('week_exceptions').select('week_start,op,from_day,from_title,to_day,replacement_title').eq('athlete_id',a.id)
       .gte('week_start',histFrom).lte('week_start',weekStart),
   ]);
+  if(!kept) weekReadsCheck(reads, a.id, weekStart);
+  const [{data:sports},{data:goals},{data:histRows},{data:cancelRows},{data:heightRows},{data:changeRows,error:changeError}] = reads;
   const thisWeekRows=(histRows||[]).filter(r=>r.done_on>=weekStart&&r.done_on<=weekEnd);
   const doneSet=new Set(thisWeekRows.map(r=>r.done_on+'|'+r.title));
   const cancelledDates=new Set((cancelRows||[]).filter(r=>r.on_date>=weekStart&&r.on_date<=weekEnd).map(r=>r.on_date));
@@ -50,6 +87,7 @@ async function screenWeek(){
   const cancelledIdx=[0,1,2,3,4,5,6].filter(i=>cancelledDates.has(dateForDayIndex(i)));
   const primary = sports?.find(s=>s.is_primary)||sports?.[0];
   state.activeSportKey = primary?.sport_key||'general'; setAppBg();
+  state.athleteSports = sports||[];   // a game can be logged from the no-connection screen, before the Journey has loaded
   state.coach = primary?.parent_experience ? { sportKey:primary.sport_key, level:primary.parent_experience } : null;
   const nameOf = k => state.ref?.sports.find(s=>s.key===k)?.name || k;
   const sportName = primary ? nameOf(primary.sport_key) : 'Athlete';
@@ -81,6 +119,9 @@ async function screenWeek(){
   const weekGrad = sportGradient(primary?.sport_key||'general');
   const todayIdx = (new Date().getDay()+6)%7; // Mon=0
   const focusLabel = goals?.[0]?.label || 'Build the basics';
+  // The two cards that ask for something to be set up are for somebody who can. A grandparent in family view was shown
+  // "Choose", given the whole goal form, and refused by the database when they saved it.
+  const mayChange = state.canEdit!==false;
   const bandAges = {littles:'ages 3–6',youth:'ages 7–9',preteen:'ages 10–12',teen:'ages 13–15',older:'ages 16–19'}[prog.band];
 
   // ---- rebalance, then read the week ----
@@ -149,6 +190,8 @@ async function screenWeek(){
         <p class="sub2">Bed early if you can. Sleep is where growing athletes build the speed you're after.</p>
       </div>`;
   } else if(todayDone){
+    // "Undo" stands where "Mark done" was, and both have one name (data-today, ahead of the id: overName in
+    // js/sheets.js reads the first of them), so that the focus goes from one to the other when the card is drawn again.
     todayCard = H`
       <div class="today done">
         <div class="k">Today · ${esc(dayName(todayIdx))}</div>
@@ -156,7 +199,7 @@ async function screenWeek(){
         <p>${doneCount} ${doneCount===1?'day':'days'} this week.${movedNote?' '+esc(movedNote):''}</p>
         <div class="acts">
           <button class="ghostlink" id="todayOpen">Open it again ›</button>
-          <button class="ghostlink" id="todayUndo">Undo</button>
+          <button class="ghostlink" data-today="tick" id="todayUndo">Undo</button>
         </div>
       </div>`;
   } else {
@@ -169,7 +212,7 @@ async function screenWeek(){
           ${!state.canEdit
             ? H`<button class="ghostlink" id="todayOpen">See how it's done ›</button>`
             : todayW.act
-              ? H`<button class="btn sm amber" id="todayDone">Mark done</button>
+              ? H`<button class="btn sm amber" data-today="tick" id="todayDone">Mark done</button>
                   <button class="ghostlink" id="todayOpen">How to do it ›</button>`
               : '<span class="doneflag">Nothing to complete today</span>'}
         </div>
@@ -212,6 +255,7 @@ async function screenWeek(){
     ${topBar(sub, streak>0?H`<span class="streak" title="${streak} full ${streak===1?'week':'weeks'} in a row"><b>${streak}</b><span>${streak===1?'Week':'Weeks'}</span></span>`:'')}
     <div class="app-pad two-col" style="padding-top:6px">
       <div class="col-main">
+      <p id="owBadge" class="ow-queued" role="status" style="margin:0 0 12px" hidden></p>
       ${playbookPath('week')}
       <div class="card app-pad" style="position:relative;overflow:hidden;background:${weekGrad};color:#fff;border:none">
         <div class="sportwm" style="background-image:${sportPattern(weekEmoji)}"></div>
@@ -234,13 +278,13 @@ async function screenWeek(){
         <p><b>${esc(prog.growth.gainIn)}"</b> in the last ${esc(Math.round(prog.growth.days/30))} months — about ${esc(prog.growth.inPerYear)}" a year. During a stretch like this bone grows faster than the tendons attached to it, so knees and heels get sore easily and coordination can go backwards for a while. Both are normal.<br><br>
         We've taken <b>one session off</b> this week rather than adding to it. Keep an eye out for pain just below the kneecap or at the back of the heel — if it lasts more than a couple of weeks, or they're limping or swollen, see a doctor.</p></div></div>`:''}
 
-      ${!(goals&&goals.length)?H`<div class="card app-pad" id="goalBanner" style="cursor:pointer;margin-top:14px">
+      ${mayChange&&!(goals&&goals.length)?H`<div class="card app-pad" id="goalBanner" style="cursor:pointer;margin-top:14px">
         <div class="grow"><div class="gi">🎯</div>
           <div class="gt"><b>What should ${esc(a.first_name)} work toward?</b><span>Pick 1–3 and the week starts building around them.</span></div>
           <span class="pill">Choose ›</span></div>
       </div>`:''}
 
-      ${!hasSchedule?H`<div class="card app-pad" id="schedBanner" style="cursor:pointer;margin-top:14px">
+      ${mayChange&&!hasSchedule?H`<div class="card app-pad" id="schedBanner" style="cursor:pointer;margin-top:14px">
         <div class="grow"><div class="gi">📅</div>
           <div class="gt"><b>When does ${esc(a.first_name)} have practice?</b><span>So we plan around it instead of on top of it.</span></div>
           <span class="pill">Set ›</span></div>
@@ -314,8 +358,9 @@ async function screenWeek(){
   });
   // Publish which days are nudge-able so notify-daily never has to reimplement
   // buildProgram. Day indexes only — no titles, no names. Best-effort: a failure here
-  // costs a nudge, never the week.
-  if(state.canEdit!==false){
+  // costs a nudge, never the week. Not tried with no signal: it cannot arrive, and every redraw of the Week from
+  // its kept reads (a tick made offline, say) logged a failed request for it.
+  if(state.canEdit!==false && navigator.onLine!==false){
     const nudge=days.map((w,i)=>({w,i}))
       .filter(o=>o.w.t==='train'||o.w.t==='gym')
       .filter(o=>!done(o.i))
@@ -399,7 +444,9 @@ async function screenWeek(){
     const flip=()=>{ const open=l.hidden; l.hidden=!open; t.setAttribute('aria-expanded',String(open)); t.classList.toggle('open',open); };
     if(t&&l){ t.onclick=flip; t.onkeydown=e=>{ if(e.key==='Enter'||e.key===' '){ e.preventDefault(); flip(); } }; } }
 
-  $("#screen").querySelectorAll('[data-act]').forEach(el=>{ const k=el.getAttribute('data-act'); if(k&&cards[k]) el.onclick=()=>openActivity(cards[k]); });
+  // A reference card is a <div>. It took a tap and nothing else: no Tab stop, no Enter, and a screen reader read it
+  // as plain text. clickableCard (js/core.js) makes it a button for all three.
+  $("#screen").querySelectorAll('[data-act]').forEach(el=>{ const k=el.getAttribute('data-act'); if(k&&cards[k]) clickableCard(el,()=>openActivity(cards[k])); });
 }
 
 // A merged multi-sport week must expose every schedule that shaped it. Previously the

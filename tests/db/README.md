@@ -50,12 +50,12 @@ named in any file that ships in the buyer package.
 | `run.cjs` | Creates the cluster, orchestrates, disposes |
 | `00-preamble.sql` | Supabase-compatible emulation: `anon` / `authenticated` / `service_role` roles, `auth.users`, `auth.uid()`, storage and vault stubs, and **stubs for pg_cron and pg_net** |
 | `05-post-identity-seed.sql` | Synthetic guardian row so the marketplace migration's hard-coded `app_admins` seed can replay |
-| `replay.cjs` | Applies all 100 real migrations in order, each in its own transaction, recording failures rather than stopping |
+| `replay.cjs` | Applies all 109 real migrations in order, each in its own transaction, recording failures rather than stopping |
 | `10-fixtures.sql` | Two synthetic organizations, three synthetic accounts, three synthetic athletes with the two consent records every child needs, six synthetic provider registrations (active, revoked, expired, narrow, other-study), and payload builders |
-| `security-tests.cjs` | 531 cases, each in its own transaction, rolled back |
+| `security-tests.cjs` | 584 cases, each in its own transaction, rolled back |
 | `restore-deletion.cjs` | 21 cases. Seventeen must COMMIT: does a deleted record actually go, and does this schema survive a dump and restore with row-level security and privileges intact. Two run `tests/company-deletion-live-rls.sql`, the rollback-only rehearsal written for production, once as written and once with its refusal deliberately broken. Two run `tools/restore-drill.cjs` against the restored copy, once faithful and once with row-level security removed from a table |
 
-Expected result: **101 of 102 migrations applied**, **526/531 security cases** and **21/21 rehearsal
+Expected result: **108 of 109 migrations applied**, **584/584 security cases** and **21/21 rehearsal
 cases** pass. The single migration failure is `20260812174514_enable_cron_and_net.sql`, which needs
 the pg_cron and pg_net binaries that only exist inside Supabase.
 
@@ -83,6 +83,13 @@ the query matched nothing on both sides and passed for the wrong reason.
 | `function-privs` | 7 | `search_path=''` on every new function, IMMUTABLE and non-DEFINER allowlist, DEFINER `can_manage_company_composition` granted only to `authenticated`, RLS enabled, cron job registered |
 | `provider-eligibility` | 10 | Invented provider, out-of-range value, inverted uncertainty, mismatched label, altered disclosure text — all refused |
 | `provider-registry` | 22 | Revoked and expired registrations, undeclared outputs, manifest/registry disagreement, payload-vs-column provider disagreement, and that an organization account cannot register, amend or delete a registration |
+| `admin-queues` | 16 | An administrator sees and decides camp listings other accounts submitted, and sees a coach message only once it is flagged or reported; the two names on a review card go to an administrator and nobody else; a parent can still report |
+| `report-once` | 6 | One report per account for each message, so one email to support; both parents may report; repeats stored before the rule keep their words |
+| `team-code` | 4 | What a signed-out visitor gets from a roster code: eight columns of its schedule, and nothing from any table |
+| `invite-updates` | 10 | An invitation can be revoked, and changed no other way, by anyone signed in or out |
+| `roster-reads` | 9 | Whoever runs a roster gets four columns about each athlete on it, through one function, and never the child's record |
+
+The table names the groups a reader is most likely to look for, not every group. The run prints them all.
 
 ## Provider eligibility
 
@@ -124,8 +131,8 @@ a row is inserted, and the audit trail records who approved it and when.
 
 ## What this does not prove
 
-- Not that Supabase will behave identically. The roles are emulated and the migration has never been
-  applied to the real project.
+- Not that Supabase will behave identically. The roles are emulated, and a pass here says nothing
+  about which migrations the real project has.
 - **Not that the nightly retention job runs.** `cron.schedule()` here is a stub that records a job row
   and never fires. `F05` checks only that the job was registered.
 - Nothing about anatomical accuracy, composition validity, provider quality or real-person

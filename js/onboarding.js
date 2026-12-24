@@ -1,14 +1,17 @@
 // ===================================================================
 //  ONBOARDING — teaching while collecting
 // ===================================================================
-const OB_BLANK = { i:0, mode:'create', familyId:null, familyName:'', athlete:{first:'',bd:''}, sport:'', showAllSports:false, positions:[], level:'', seasonState:'', practiceDays:[], gameDay:null, seasonStart:null, goals:[], consents:{}, teamCode:'', teamName:'', teamId:null };
-const ob = { ...OB_BLANK };
+// `savedId`: the child these answers have been saved as, while the app could not be opened on them yet. Every answer has
+// to be in this list. One that is not outlives obReset(), as the email address did: the next person's form had it filled in.
+const OB_BLANK = { savedId:null, email:'', i:0, mode:'create', familyId:null, familyName:'', athlete:{first:'',bd:''}, sport:'', showAllSports:false, positions:[], level:'', seasonState:'', practiceDays:[], gameDay:null, seasonStart:null, goals:[], consents:{}, teamCode:'', teamName:'', teamId:null };
+const ob = {};
+obReset();             // a copy all the way down: an answer written into a shared list or child would be in every "blank" form after it
 function obReset(patch){ Object.assign(ob, JSON.parse(JSON.stringify(OB_BLANK)), patch||{}); }
 const PARENT_EXP=[['','No'],['kid','As a kid'],['jr_high','Jr high'],['hs','High school'],['college','College'],['pro','Pro/elite']];
 
 // Look up a team code and fill in everything it knows. Shared by the coach's link and by
 // typing the code in by hand. Returns '' on success or a message to show.
-async function obApplyTeamCode(code){
+async function obApplyTeamCode(code, wanted){
   code=(code||'').trim();
   if(!code) return 'Enter the code your coach gave you.';
   let data,error;
@@ -16,6 +19,9 @@ async function obApplyTeamCode(code){
   catch(e){ console.error(e); return 'Could not check that code — try again.'; }
   if(error){ console.error(error); return 'Could not check that code — try again.'; }
   const t=(data||[])[0];
+  // "Skip for now", pressed while the code was being checked. It was used all the same, which puts the child on that
+  // team's roster at the end of the questions, where whoever runs the roster can see them.
+  if(wanted && !wanted()) return '';
   if(!t) return "We don't recognise that code. Check it with your coach.";
   ob.teamCode=code; ob.teamName=t.name; ob.teamId=t.id;
   if(t.sport_key){ ob.sport=t.sport_key; ob.positions=[]; }
@@ -28,7 +34,11 @@ async function obApplyTeamCode(code){
 
 async function renderOnboarding(){
   document.body.classList.remove('auth'); setAppBg();
-  try{ await loadRef(); }catch(err){ console.error(err); return bootError(); }
+  try{ await loadRef(); }catch(err){ console.error(err); return bootError(err); }
+  // The sign-up screen is about to be shown, so the retry count on the "can't reach us" screen starts over. A reload
+  // from here on comes back to these questions, and not to a log-in form (boot, js/init.js).
+  try{ state.user ? sessionStorage.removeItem('pp_entry') : sessionStorage.setItem('pp_entry','signup'); }catch(e){}
+  if(typeof owBackoffReset==='function') owBackoffReset();
   obReset();
   // A coach's link (?team=BEARS26) applies before the first screen renders, so the
   // parent never has to find a field or type anything they were sent.
@@ -78,25 +88,24 @@ function obStep(){
   // e.g. straight after deleting their last one — had NO way back to the sign-in screen.
   // Back stops at step 0, and there was nothing else on the page. That is a dead end you
   // can only escape by clearing site data. Always offer a way out.
-  root.innerHTML = H`<div class="app-pad" style="padding-top:26px;max-width:560px;margin:0 auto">
+  root.innerHTML = H`<div class="app-pad" id="obPage" style="padding-top:26px;max-width:560px;margin:0 auto">
     ${state.user?`<div style="display:flex;justify-content:flex-end;margin-bottom:2px">
       <button class="pill" id="obLogout">Log out</button></div>`:''}
     ${dots?`<div class="steps">${dots}</div>`:''}
     ${OB_VIEW[name]()}
   </div>`;
   OB_BIND[name]();
-  { const lo=$("#obLogout"); if(lo) lo.onclick=async()=>{
-      await releasePushOnThisDevice();
-      await sb.auth.signOut();
-      state.user=null; state.athletes=[]; state.active=null;
-      renderAuth('login');
-    }; }
+  { const b=$("#b"); if(b) b.setAttribute('data-back', obDepth()); }
+  { const lo=$("#obLogout"); if(lo) lo.onclick=logOutOfApp; }
   // Enter on a text field advances the step, same as tapping Continue.
   root.querySelectorAll('input[type=text],input:not([type]),input[type=date]').forEach(el=>{
     el.addEventListener('keydown',e=>{ if(e.key==='Enter'){ e.preventDefault(); const n=$("#n"); if(n) n.click(); } });
   });
 }
 function obNext(){ if(ob.i < obSteps().length-1){ ob.i++; obStep(); } }
+// How many steps back there are from here: one for each question before this one, and one more, to the Profile, when a
+// child is being added beside another. The device's Back follows the same button (js/sheets.js).
+const obDepth=()=>ob.i+(ob.mode==='addChild' && state.active ? 1 : 0);
 // `addChild` is also how we re-enter after deleting the last athlete (keeps the
 // household). There's no profile to go back to in that case — state.active is null
 // and renderApp would throw — so Back stays put until they finish or log out.
@@ -137,7 +146,8 @@ function obBindTeamCodeLink(){
     bg.querySelector('#tcNo').onclick=()=>bg.remove();
     const go=async()=>{
       const b=bg.querySelector('#tcGo'); b.innerHTML='<span class="spinner" role="status" aria-label="Loading"></span>'; b.disabled=true;
-      const msg=await obApplyTeamCode(bg.querySelector('#tcIn').value);
+      const msg=await obApplyTeamCode(bg.querySelector('#tcIn').value, ()=>bg.isConnected!==false);
+      if(bg.isConnected===false) return;
       b.innerHTML='Apply code'; b.disabled=false;
       if(msg){ bg.querySelector('#tcErr').textContent=msg; return; }
       bg.remove(); obStep();
@@ -177,10 +187,13 @@ function obChild(){ return H`
   <div class="field"><label for="cf">First name</label><input id="cf" placeholder="Marcus" value="${esc(ob.athlete.first)}"/></div>
   <div class="field"><label for="cb">Birthdate</label><input id="cb" type="date" value="${esc(ob.athlete.bd)}" max="${todayISO()}"/></div>
   <div class="err" id="oberr"></div>
-  <div style="margin-top:8px"><button class="btn" id="n">Continue</button></div>
+  ${obDepth()?`<div class="row2" style="margin-top:8px">
+    <button class="btn ghost" id="b">Back</button><button class="btn" id="n">Continue</button>
+  </div>`:'<div style="margin-top:8px"><button class="btn" id="n">Continue</button></div>'}
   ${state.user&&adultTrainingOn()?`<p class="muted-note" style="margin-top:14px">Just here for your own training? <a href="#" id="obAdult" style="color:var(--green-d)">Go to Your training</a></p>`:''}
   ${state.user?'':`<p class="muted-note" style="margin-top:14px">Already have an account? <a href="#" id="obLogin" style="color:var(--green-d)">Log in</a></p>`}`; }
 function obChildBind(){
+  { const b=$("#b"); if(b) b.onclick=obBack; }   // adding a child beside another: the way out was to log out
   { const l=$("#obLogin"); if(l) l.onclick=e=>{ e.preventDefault(); renderAuth('login'); }; }
   { const l=$("#obAdult"); if(l) l.onclick=e=>{ e.preventDefault(); renderApp('adult'); }; }
   obBindTeamCodeLink();
@@ -267,7 +280,7 @@ function obSport(){
   </div>`;
 }
 function obSportBind(){
-  $("#b").onclick=obBack;
+  { const b=$("#b"); if(!b) return; b.onclick=obBack; }   // the list of sports is still on its way (obSport)
   // Team code: fills the sport, level and the team's schedule. Nothing is written that
   // links this child to the team — see the team_by_code comment in the migration.
   { const go=$("#obTeamGo"), inp=$("#obTeamCode"), err=$("#obTeamErr");
@@ -418,9 +431,9 @@ function obGoals(){
   <div class="teach"><div class="ic">i</div><div><h4>Process beats outcome</h4>
     <p>"Get faster" is a direction. The week turns it into small reps ${esc(ob.athlete.first)} can feel themselves winning.</p></div></div>
   <div class="sec-title" style="margin-top:8px">Skill</div>
-  <div class="chipgrid" id="gskill">${grp('skill')}</div>
+  <div class="chipgrid two" id="gskill" role="group" aria-label="Skill">${grp('skill')}</div>
   <div class="sec-title">Physical</div>
-  <div class="chipgrid" id="gphys">${grp('physical')}</div>
+  <div class="chipgrid two" id="gphys" role="group" aria-label="Physical">${grp('physical')}</div>
   <div class="err" id="oberr"></div>
   <div class="row2" style="margin-top:16px">
     <button class="btn ghost" id="b">Back</button><button class="btn" id="n">Build the playbook</button>
@@ -613,6 +626,17 @@ function obReadStash(){
   }catch(e){ return null; }
 }
 function obClearStash(){ try{ localStorage.removeItem(OB_STASH_KEY); }catch(e){} }
+// For an account that has just saved a child. Its own stash has served its purpose. One saved under another email
+// belongs to someone still waiting for their confirmation email on this phone or laptop, and is left for them.
+function obClearMyStash(){
+  const held=obReadStash();
+  const saved=String((held&&held.email)||'').trim().toLowerCase();
+  const mine=String((state.user&&state.user.email)||'').trim().toLowerCase();
+  if(!saved || saved===mine) obClearStash();
+}
+// One past its seven days is removed the next time anyone opens the page. It used to go only when somebody signed
+// in, so a sign-up that was abandoned left a child's name and birth date on a shared computer for good.
+obReadStash();
 
 async function obCreateAccount(){
   const errEl=$("#oberr"); errEl.textContent='';
@@ -639,13 +663,15 @@ async function obCreateAccount(){
       return renderAuth('login', email);
     }
     obStash();
+    try{ sessionStorage.removeItem('pp_entry'); }catch(e){}     // there is an account now, so from here on it is log in
     if(!res.data.session){ return obConfirmNotice(email); }
     // Confirmation turned off at some point: we have a session, finish immediately.
     state.user=res.data.user;
     await finishOnboarding();
   }catch(err){
     console.error(err); reportError(err,'onboarding:createAccount');
-    errEl.textContent = (typeof friendlyAuthErr==='function' ? friendlyAuthErr(err) : (err.message||'Could not create your account.'));
+    // Its words, and not the error itself: that put "AuthApiError:" in front of them.
+    errEl.textContent = friendlyAuthErr(err.message||'') || 'Could not create your account. Try again.';
     btn.innerHTML=label; btn.disabled=false;
   }
 }
@@ -654,7 +680,7 @@ async function obCreateAccount(){
 // minutes on this reasonably assumes they lost it.
 function obConfirmNotice(email){
   const nm=esc(ob.athlete.first);
-  root.innerHTML = H`<div class="app-pad" style="padding-top:64px;text-align:center">
+  root.innerHTML = H`<div class="app-pad" id="obPage" style="padding-top:64px;text-align:center">
     <div class="brandmark" style="background:var(--amber);color:var(--pine-900)">✓</div>
     <h2 style="font-size:22px;margin-top:4px">Check your email</h2>
     <p style="color:var(--muted);margin:10px auto 0;max-width:320px;line-height:1.55">
@@ -664,7 +690,7 @@ function obConfirmNotice(email){
         <div class="gt"><b>${nm}'s week is saved</b><span>Held on this device until you confirm. Use the same phone or laptop.</span></div></div>
     </div>
     <div style="max-width:320px;margin:20px auto 0">
-      <button class="btn ghost" id="obBackLogin">Back to log in</button></div>
+      <button class="btn ghost" id="obBackLogin" data-back="1">Back to log in</button></div>
   </div>`;
   $("#obBackLogin").onclick=()=>renderAuth('login', email);
 }
@@ -719,8 +745,10 @@ async function finishOnboarding(){
   try{
     // One transactional RPC: family + athlete + sport + goals + consent are saved
     // together or not at all. Guarantees the COPPA consent record is never dropped.
-    const newFamily = (ob.mode!=='addChild' || !ob.familyId);
-    const { data:athleteId, error } = await sb.rpc('create_athlete_onboarding', {
+    // Once. The child can be saved and the list of children then fail to load. That said "Something went wrong saving", and
+    // Save tapped again made the same child a second time, in a second household when it was the first one.
+    const newFamily = (ob.mode!=='addChild' || !ob.familyId), again = ob.savedId;
+    const { data:athleteId, error } = again ? { data:again } : await sb.rpc('create_athlete_onboarding', {
       p_new_family: newFamily,
       p_family_id: newFamily ? null : ob.familyId,
       // No longer asked during setup. Renameable in Profile → Household name.
@@ -737,6 +765,8 @@ async function finishOnboarding(){
       })),
     });
     if(error) throw error;
+    ob.savedId=athleteId;
+    obClearMyStash();        // the profile is on the server now
     // Non-consent extras, written after the transactional RPC (which doesn't take them).
     // Best-effort: both are editable later from Profile, so a hiccup here isn't fatal.
     const extra={};
@@ -768,7 +798,7 @@ async function finishOnboarding(){
       const { error:me }=await sb.from('measurements').insert(seed);
       if(me){ console.error('measurement seed failed',me); reportError(me,'onboarding:measurement-seed'); }
     }
-    if(ob.teamCode){
+    if(ob.teamCode && !again){
       // Aggregate only — tells a coach how many families used the code, nobody who.
       try{ await sb.rpc('team_code_used',{ p_code:ob.teamCode }); }catch(e){ console.error(e); }
       // Puts the child on the team's roster, which is what makes an organization's
@@ -783,18 +813,19 @@ async function finishOnboarding(){
       // be on a different team, and a silently pre-filled wrong schedule is worse than none.
       clearTeamCode();
     }
-    obClearStash();          // the profile is on the server now
     await loadAthletes();
     state.active = state.athletes.find(a=>a.id===athleteId) || state.athletes[0];
+    obReset();               // the answers have served their purpose, and are not for whoever comes next
     toast('Profile created 🎉');
     renderApp('week');
     nudgeGrowthScan(athleteId);
   }catch(err){
     console.error(err);
     reportError(err,'onboarding:finish');
-    if(errEl) errEl.textContent = "Something went wrong saving. "+(err.message||'');
+    const saved = ob.savedId && `${ob.athlete.first}'s profile is saved, but it could not be opened. Check your connection and try again.`;
+    if(errEl) errEl.textContent = saved || "Something went wrong saving. "+(err.message||'');
     if(btn){ btn.innerHTML=label; btn.disabled=false; }
-    else { toast("Could not save the profile — try again"); obReopenReveal(); }
+    else { toast(saved || "Could not save the profile — try again"); obReopenReveal(); }
   }
 }
 

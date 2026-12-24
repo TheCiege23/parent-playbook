@@ -181,7 +181,7 @@ test('once revoked, the link previews as revoked and accepting it is refused', a
 
 test('source: Profile offers Revoke to an editor only, and binds it to the sheet', () => {
   const profile = read('js/screen-profile.js');
-  assert.match(profile, /canEdit\?H`<button class="btn sm ghost" data-revoke-invite="\$\{esc\(i\.id\)\}">Revoke<\/button>`:''/,
+  assert.match(profile, /canEdit\?H`<button class="btn sm ghost" data-revoke-invite="\$\{esc\(i\.id\)\}" aria-label="[^"]+">Revoke<\/button>`:''/,
     'the control is rendered for an editor and left out for a family viewer');
   assert.match(profile, /querySelectorAll\('\[data-revoke-invite\]'\)/, 'and it is bound');
   assert.match(profile, /confirmRevokeInvite\(row\)/, 'to the confirmation sheet, with the invitation it belongs to');
@@ -194,7 +194,7 @@ test('the dead-invite screen asks for a new link by name, or without one', () =>
   // signed-in regression on 2026-09-16 caught reading as "Ask A parent for a new one" on the revoked screen.
   const root = { innerHTML: '' };
   const globals = {
-    root, $: () => ({ onclick: null }), toast() {}, renderAuth() {}, logUsageEvent() {},
+    root, $: () => ({ onclick: null }), toast() {}, renderAuth() {}, logUsageEvent() {}, state: { user: null },
     H: (strings, ...v) => strings.reduce((a, s, i) => a + s + (v[i] ?? ''), ''),
     esc: s => (s ?? '').toString().replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
     navigator: { clipboard: { writeText() {} } },

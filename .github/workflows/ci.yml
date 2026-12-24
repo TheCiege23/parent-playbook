@@ -1,5 +1,5 @@
-# Continuous integration: the JavaScript suite and the database suite, on every pull request and every push
-# to main.
+# Continuous integration: the JavaScript suite, the database suite and the site's own container, on every pull
+# request and every push to main.
 #
 # Until this existed, every run of the suites happened on one Windows workstation. Neither suite needs a
 # secret or an external service. The database suite builds a throwaway PostgreSQL cluster from the migrations,
@@ -46,3 +46,40 @@ jobs:
           echo "PP_PG_BIN=$bin" >> "$GITHUB_ENV"
       - name: Database suite
         run: node tests/db/run.cjs
+
+  # The image Railway builds from Dockerfile and Caddyfile, built and started here first. The JavaScript suite
+  # serves the repository through a stand-in for Caddy, so until this job nothing read the real Caddyfile
+  # before production did, and a mistake in it only showed when the container failed to start there.
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Build the image
+        run: docker build --tag pp-site .
+      - name: Check the Caddyfile
+        run: docker run --rm pp-site caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+      - name: Start the container
+        run: |
+          docker run --detach --name pp-site --publish 8080:8080 pp-site
+          for attempt in $(seq 1 30); do
+            if curl --silent --fail --output /dev/null http://localhost:8080/; then exit 0; fi
+            sleep 1
+          done
+          docker logs pp-site
+          exit 1
+      - name: Deployment smoke against the container
+        run: node tools/deployment-smoke.cjs http://localhost:8080/
+      - name: Security headers are served
+        run: |
+          served="$(curl --silent --show-error --head http://localhost:8080/)"
+          echo "$served"
+          for name in strict-transport-security x-frame-options content-security-policy permissions-policy x-content-type-options referrer-policy; do
+            echo "$served" | grep --quiet --ignore-case "^$name:" || { echo "missing response header: $name"; exit 1; }
+          done
+      - name: Container log
+        if: failure()
+        run: docker logs pp-site || true

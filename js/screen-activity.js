@@ -16,7 +16,7 @@ function openActivity(act, ctx){
   if(!act) return;
   const from=(location.hash||'').slice(1);
   ACT_RETURN = (APP_TABS.includes(from) && from!=='activity') ? from : 'week';
-  state.activity = { act, ctx: ctx||null };
+  state.activity = { act, ctx: ctx||null, athlete: state.active ? state.active.id : null };
   renderApp('activity');
 }
 
@@ -60,9 +60,24 @@ function actStillsHTML(list){
 
 // Called by renderApp. Reads state.activity, which openActivity set.
 async function screenActivity(){
+  // One opened for another child is closed. Back twice after switching children came to it again, and "Mark done" there
+  // ticked off the first child's session on the second child's week.
+  if(state.activity && state.activity.athlete && state.activity.athlete!==(state.active&&state.active.id)) state.activity=null;
   const { act, ctx } = state.activity||{};
-  if(!act) return renderApp(ACT_RETURN);   // deep-linked #activity with nothing to show
-  const canLog = !!(ctx&&ctx.date) && ctx.loggable!==false && ctx.date<=isoDay(new Date());
+  // Nothing to show: a reload or a bookmark on #activity, or Back or Forward to one that has been closed. This used to
+  // be renderApp(ACT_RETURN), which pushes a new entry on top of #activity, so the next Back came straight back here and
+  // pushed again, with no way out. Now it goes back to the section the activity was opened from, or becomes a section
+  // when there is none behind it, and the section is drawn the way a Back press draws it (second argument true).
+  if(!act){
+    const from=(history.state||{}).from;
+    if(APP_TABS.includes(from)) ACT_RETURN=from;
+    showAddress(ACT_RETURN, true);
+    return renderApp(ACT_RETURN, true);
+  }
+  // A family viewer can look but not change, and the database refuses their writes. Mark done answered "Could not
+  // save"; offline it said "Saved" and left an entry in the outbox that can never sync and holds up everything queued
+  // behind it. So the controls that write are offered only to someone who can edit, like "Change this day" below.
+  const canLog = state.canEdit!==false && !!(ctx&&ctx.date) && ctx.loggable!==false && ctx.date<=isoDay(new Date());
   const done = !!(ctx&&ctx.done);
   const dayLabel = (ctx&&ctx.date)
     ? new Date(ctx.date+'T00:00:00').toLocaleDateString(undefined,{weekday:'long'})
@@ -109,8 +124,8 @@ async function screenActivity(){
 
       ${coachCornerHTML()}
 
-      ${(ctx&&ctx.teamSession)?H`<button class="btn ghost" id="actCancel" style="margin-top:16px">${ctx.cancelled?'It happened after all':'Mark cancelled (rain, called off)'}</button>`:''}
-      ${(ctx&&ctx.cancelled&&!ctx.teamSession)?H`<button class="btn ghost" id="actUncancel" style="margin-top:12px">Put the team session back</button>`:''}
+      ${(ctx&&ctx.teamSession&&state.canEdit!==false)?H`<button class="btn ghost" id="actCancel" style="margin-top:16px">${ctx.cancelled?'It happened after all':'Mark cancelled (rain, called off)'}</button>`:''}
+      ${(ctx&&ctx.cancelled&&!ctx.teamSession&&state.canEdit!==false)?H`<button class="btn ghost" id="actUncancel" style="margin-top:12px">Put the team session back</button>`:''}
       ${(ctx&&ctx.changeOptions&&state.canEdit!==false)?H`<button class="btn ghost" id="actChange" style="margin-top:16px">Change this day</button>`:''}
       ${(ctx&&ctx.changedHere&&state.canEdit!==false)?H`<button class="btn ghost" id="actUndoChange" style="margin-top:12px">Undo this week's change</button>`:''}
 
@@ -124,7 +139,8 @@ async function screenActivity(){
     </div>
     ${canLog?H`<div class="act-foot">
       <button class="btn ${done?'ghost':'amber'}" id="actDone">${done?'✓ Done — tap to undo':'Mark done'}</button>
-    </div>`:''}`;
+    </div>`:''}
+    ${(state.canEdit===false&&ctx&&ctx.date&&ctx.loggable!==false&&typeof ownerFirstName==='function')?H`<p class="muted-note" style="text-align:center;padding:0 18px 18px">${done?'Marked done. ':''}${esc(ownerFirstName())} marks these off.</p>`:''}`;
 
   $("#actBack").onclick=()=>{ state.activity=null; renderApp(ACT_RETURN); };
   { const b=$("#actDone");

@@ -15,7 +15,8 @@ const path = require('node:path');
 
 const base = path.resolve(__dirname, '..');
 
-// A context with a controllable clock and a real-enough localStorage.
+// A context with a controllable clock and a real-enough localStorage. Someone is signed in: a saved week is never
+// served to nobody, and whose it is has tests of its own in audit-no-signal.test.cjs.
 function context(now) {
   const store = new Map();
   const localStorage = {
@@ -30,7 +31,7 @@ function context(now) {
     constructor(...args) { return args.length ? new RealDate(...args) : new RealDate(now); }
     static now() { return new RealDate(now).getTime(); }
   }
-  const ctx = vm.createContext({ console, Number, Math, String, JSON, Date: FakeDate, localStorage, self: {}, navigator: {} });
+  const ctx = vm.createContext({ console, Number, Math, String, JSON, Date: FakeDate, localStorage, self: {}, navigator: {}, state: { user: { id: 'parent-1' } } });
   const source = fs.readFileSync(path.join(base, 'js', 'offline.js'), 'utf8');
   // Only the snapshot half: the outbox needs IndexedDB and Supabase.
   const cut = source.indexOf('function owOpen()');

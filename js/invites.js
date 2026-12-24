@@ -36,14 +36,21 @@ function inviteRole(r){ return INVITE_ROLE[r] || INVITE_ROLE.family_view; }
 
 async function renderRedeem(token){
   document.body.classList.remove('auth'); setAppBg();
-  root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading" style="border-top-color:var(--green);border-color:var(--line)"></div><div>Opening invite…</div></div>`;
+  root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading"></div><div>Opening invite…</div></div>`;
   let data, error;
-  try{ ({ data, error } = await sb.rpc('invite_preview',{ p_token:token })); }
-  catch(e){ console.error(e); return renderInviteDead('We couldn\'t open this link',
-    'Something went wrong on our end, not yours. Check your connection and try the link again.', token); }
+  try{ ({ data, error } = await sb.rpc('invite_preview',{ p_token:token })); }catch(e){ error=e; }
+  // The database answers a link it does not know with 'not_found'. An error says nothing about the link: with no signal, or
+  // the server down, somebody whose invitation was fine was told it had been mistyped or deleted, and to ask for another.
+  if(error){ console.error(error); return renderInviteUnread(token); }
   const info = Array.isArray(data)?data[0]:data;
 
-  if(error||!info||info.status==='not_found'){
+  // The message with the link in it is how somebody invited to follow a child keeps coming back, so a link this person has
+  // used opens the app. It used to say "already used, just log in", and logging in came back to the same page, for good.
+  if(info && info.status==='accepted' && state.user){
+    try{ await loadAthletes(); }catch(e){ console.error(e); return renderInviteUnread(token); }
+    if(state.athletes.length) return leaveInvite();
+  }
+  if(!info||info.status==='not_found'){
     return renderInviteDead('This link doesn\'t work',
       'It may have been mistyped, or the invite was deleted. Nothing is wrong on your end.', token);
   }
@@ -104,8 +111,8 @@ async function renderRedeem(token){
     box.innerHTML=H`
       ${needsCode?H`<div class="sec-title" style="margin:0 0 2px">Your code</div>
         <p class="muted-note" style="margin:0 0 2px">Six digits, from ${esc(info.sent_hint||'the message they sent you')}.</p>
-        ${codeRow('invCode')}
-        <div class="err" id="codeErr" style="text-align:center"></div>`:''}
+        ${codeRow('invCode')}`:''}
+      <div class="err" id="codeErr" style="text-align:center"></div>
       <button class="btn amber" id="accept"${needsCode?' disabled':''}>${familyWide?'Accept family invite':`Accept and follow ${nm}`}</button>
       <p class="muted-note" style="margin-top:10px">You're signed in as ${esc(state.user.email)}. <a href="#" id="skip" style="color:var(--green-d)">Not now</a></p>`;
 
@@ -116,7 +123,7 @@ async function renderRedeem(token){
       btn.disabled=true;
     }
     btn.onclick=()=>acceptAndEnter(token, needsCode?read():null, familyWide);
-    $("#skip").onclick=e=>{ e.preventDefault(); history.replaceState({},'',location.pathname); afterLogin(); };
+    $("#skip").onclick=e=>{ e.preventDefault(); leaveInvite(); };
   }else{
     box.innerHTML=H`<button class="btn amber" id="su">Create a free account</button>
       <p class="muted-note" style="margin-top:10px">Already have one? <a href="#" id="li" style="color:var(--green-d)">Log in</a></p>
@@ -195,6 +202,27 @@ function bindCodeRow(id, onChange){
   return value;
 }
 
+// Done with the invitation, one way or another: its link comes off the address, and the app opens on what this account has.
+function leaveInvite(){
+  history.replaceState({},'',location.pathname);
+  return afterLogin().catch(err=>{ console.error(err); bootError(err); });
+}
+
+// Nothing answered, so nothing is known about the link. It stays in the address, and this asks again.
+function renderInviteUnread(token){
+  root.innerHTML = H`
+  <div class="app-pad inv-wrap">
+    <div class="inv-brand"><div class="lp-mark">P</div><b>Parent Playbook</b></div>
+    <div class="inv-bang">!</div>
+    <h1>We can't open your invite right now</h1>
+    <p class="inv-lead">We can't reach Parent Playbook. Check your connection, or try again in a minute.</p>
+    <button class="btn amber" id="invAgain" style="margin-top:20px">Try again</button>
+    ${state.user?H`<p class="muted-note" style="margin-top:10px"><a href="#" id="skip" style="color:var(--green-d)">Not now</a></p>`:''}
+  </div>`;
+  $("#invAgain").onclick=()=>renderRedeem(token);
+  { const s=$("#skip"); if(s) s.onclick=e=>{ e.preventDefault(); leaveInvite(); }; }
+}
+
 // Screen 4 — invalid, revoked, accepted and expired all land here. The tone is
 // "here's how to get a new one", never "invalid token".
 function renderInviteDead(title, why, token, info){
@@ -219,21 +247,25 @@ function renderInviteDead(title, why, token, info){
 
     <div class="card app-pad" style="margin-top:12px">
       <div class="grow" style="border:none;padding:0"><div class="gi">👤</div>
-        <div class="gt"><b>Already have an account?</b><span>If an athlete was shared with you before, they're still there.</span></div></div>
-      <button class="btn" id="invLogin" style="margin-top:12px">Log in</button>
+        <div class="gt"><b>${state.user?`You're signed in as ${esc(state.user.email)}`:'Already have an account?'}</b><span>If an athlete was shared with you before, they're still there.</span></div></div>
+      <button class="btn" id="invLogin" style="margin-top:12px">${state.user?'Open Parent Playbook':'Log in'}</button>
     </div>
   </div>`;
   // "Text Chris" needs a phone number we don't have. Copy-to-clipboard instead of a
   // button that can't work.
-  $("#invCopy").onclick=()=>{
-    try{ navigator.clipboard.writeText(msg); toast('Message copied — paste it into a text'); }
+  // The write is waited for. It used to be started and "Message copied" said at once, so a browser that refused
+  // the copy still claimed it; the refusal arrived later, where the catch below could not see it.
+  $("#invCopy").onclick=async()=>{
+    try{ if(!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
+      await navigator.clipboard.writeText(msg); toast('Message copied — paste it into a text'); }
     catch(e){ toast('Could not copy — the message is: '+msg); }
   };
-  $("#invLogin").onclick=()=>renderAuth('login');
+  $("#invLogin").onclick=()=>state.user?leaveInvite():renderAuth('login');
 }
 
 async function acceptAndEnter(token, code, familyWide=false){
-  root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading" style="border-top-color:var(--green);border-color:var(--line)"></div><div>Accepting invite…</div></div>`;
+  const page=root.firstElementChild;                       // the invitation, with the code typed into it
+  root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading"></div><div>Accepting invite…</div></div>`;
   const { data:acceptedAthleteId, error } = await sb.rpc('accept_invite',{ p_token:token, p_code:code||null });
   if(error || !acceptedAthleteId){
     const m=error?.message||'invite_code_wrong';
@@ -247,6 +279,16 @@ async function acceptAndEnter(token, code, familyWide=false){
       if(err) err.textContent='That code is not right. Check the message and try again.';
       return;
     }
+    // Only the database can turn an invite down, and it says which way (invite_revoked, invite_expired). Anything else is no
+    // answer, and that ended at "ask for a new one" too, with the link taken out of the address. The invitation comes back
+    // as it was. If it had gone through and only the answer was lost, the next try finds it used, by them.
+    if(!/^(invite_|not_authenticated)/.test(m)){
+      console.error(error);
+      root.replaceChildren(page);
+      $("#codeErr").textContent="We can't reach Parent Playbook. Check your connection, or try again in a minute.";
+      return;
+    }
+    if(/already_used/.test(m)) return renderRedeem(token);
     history.replaceState({},'',location.pathname);
     return renderInviteDead('Could not accept this invite', friendlyAcceptErr(m), token);
   }
@@ -258,7 +300,7 @@ async function acceptAndEnter(token, code, familyWide=false){
   try{
     await Promise.all([ loadAthletes(), loadRef() ]);
     state.active = state.athletes.find(a=>a.id===acceptedAthleteId) || state.athletes[0] || null;
-    if(!state.active) return afterLogin();
+    if(!state.active) return await afterLogin();
     renderInviteAccepted(familyWide);
   }catch(e){ console.error(e); try{ await afterLogin(); }catch(_){ bootError(); } }
 }
@@ -268,7 +310,7 @@ async function renderInviteAccepted(familyWide=false){
   const householdCount=(state.athletes||[]).filter(x=>x.family_id===a.family_id).length;
   const [{data:sports},{data:games}] = await Promise.all([
     sb.from('athlete_sports').select('*').eq('athlete_id',a.id),
-    sb.from('games').select('*').eq('athlete_id',a.id).order('game_date',{ascending:false}).limit(1),
+    sb.from('games').select('*').eq('athlete_id',a.id).order('game_date',{ascending:false}).order('created_at',{ascending:false}).limit(1),
   ]);
   const p=(sports||[]).find(s=>s.is_primary)||(sports||[])[0];
   const sportName=state.ref?.sports.find(s=>s.key===p?.sport_key)?.name||'';

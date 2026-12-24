@@ -37,7 +37,7 @@ async function startPayout(){
 async function openMarketplace(){
   if(marketplaceOff()) return;
   document.body.classList.remove('auth'); setAppBg();
-  root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading" style="border-top-color:var(--green);border-color:var(--line)"></div><div>Finding trainers…</div></div>`;
+  root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading"></div><div>Finding trainers…</div></div>`;
   try{ await loadRef(); }catch(err){ console.error(err); return bootError(); }
   let trainers=[];
   try{
@@ -88,7 +88,7 @@ function mpTrainerCard(t){
 // ---------- trainer detail ----------
 async function viewTrainer(id){
   if(marketplaceOff()) return;
-  root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading" style="border-top-color:var(--green);border-color:var(--line)"></div><div>Loading…</div></div>`;
+  root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading"></div><div>Loading…</div></div>`;
   let t,services,sportsRows,reviews;
   try{
     const [p,sv,sp,rv]=await Promise.all([
@@ -197,7 +197,7 @@ function openBookingSheet(service,trainer){
 async function openMyBookings(){
   if(marketplaceOff()) return;
   document.body.classList.remove('auth'); setAppBg();
-  root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading" style="border-top-color:var(--green);border-color:var(--line)"></div><div>Loading…</div></div>`;
+  root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading"></div><div>Loading…</div></div>`;
   let rows=[];
   try{
     const { data, error }=await sb.from('bookings')
@@ -262,7 +262,7 @@ function leaveReview(bookingId,trainerId){
 // ---------- shared: booking message thread ----------
 async function openBookingThread(bookingId,onClose){
   const bg=sheet(H`<h3>Messages</h3><div id="thread" style="max-height:46dvh;overflow:auto;margin:8px 0">
-      <div class="center-screen" style="min-height:80px"><div class="spinner" role="status" aria-label="Loading" style="border-top-color:var(--green);border-color:var(--line)"></div></div>
+      <div class="center-screen" style="min-height:80px"><div class="spinner" role="status" aria-label="Loading"></div></div>
     </div>
     <div class="row2" style="grid-template-columns:1fr auto;gap:8px">
       <input id="msgin" placeholder="Write a message…" style="padding:12px;border:1.5px solid var(--line);border-radius:12px"/>

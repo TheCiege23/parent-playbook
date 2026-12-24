@@ -12,8 +12,8 @@ schedule stated here stops matching the workflow.
 
 | What | Where | Schedule | Carried out? |
 | --- | --- | --- | --- |
-| Continuous integration | `.github/workflows/ci.yml` runs the JavaScript suite and `tests/db/run.cjs` on GitHub's Ubuntu runners | Every pull request and every push to `main` | Added 2026-09-13; its first run was on its own pull request |
-| Production smoke check | `.github/workflows/production-monitor.yml` runs `tools/deployment-smoke.cjs` against playbookbp.com | `17 */6 * * *` (every six hours, at 17 minutes past) and on demand | Merged 2026-09-13; its first scheduled run, at 18:28 UTC that day, succeeded |
+| Continuous integration | `.github/workflows/ci.yml` runs the JavaScript suite and `tests/db/run.cjs` on GitHub's Ubuntu runners. Since 2026-12-23 it also builds the site's container from `Dockerfile`, validates the `Caddyfile` inside it, starts it, runs `tools/deployment-smoke.cjs` against it and looks for the security headers | Every pull request and every push to `main` | Added 2026-09-13; its first run was on its own pull request. The container job was written on a machine without Docker and has not run yet: its first run is on the pull request that adds it |
+| Production smoke check | `.github/workflows/production-monitor.yml` runs `tools/deployment-smoke.cjs` against playbookbp.com, then asks the sign-in and data backend whether it answers (`--backend`, added 2026-12-23) | `17 */6 * * *` (every six hours, at 17 minutes past) and on demand | Merged 2026-09-13; its first scheduled run, at 18:28 UTC that day, succeeded |
 | Retention sweeps | `cron.job` in the live project | `biometric-retention` 03:20 UTC, `company-body-assessment-retention` 03:35, `company-reference-assessment-retention` 03:40, `company-composition-result-retention` 03:50, `external-composition-retention` 03:55 | All five observed succeeding. By 2026-09-13 each had run at least once; `external-composition-retention` first ran at 03:55 UTC that day |
 | Report files behind due composition records | `cron.job` in the live project, calling the `composition-report-retention` edge function through `net.http_post` | `external-composition-report-retention` 03:45 UTC, before `external-composition-retention` | **Not yet running.** Added by migration `20260915200000`, which also needs the function deployed. The SQL sweep cannot remove a stored report (Supabase refuses a DELETE on `storage.objects` from SQL), so it leaves such a record; this job removes the file through the Storage API and runs the sweep again. A failure leaves the record past its date, which the posture check's `nothing_retained_past_its_retention_date` reports |
 | Notification pushes | `cron.job` in the live project | `weekly-plan-push` (Sundays 22:00 UTC), `gameday-push` (nightly 23:00), `daily-nudge` (daily 20:12) and `measure-nudge` (Sundays 14:14; `notify-measure` sends only in the first week of the month), which call edge functions through `net.http_post` | Running in production; they message real families. `daily-nudge` and `measure-nudge` existed only in the live project until migration `20260913140500`. Until that migration is applied, the live `measure-nudge` still runs `14 14 1-7 * 0` |
@@ -31,6 +31,11 @@ Nothing else is scheduled. The database posture check, restore drills and key ro
 4. If a required page fails, check the Railway deployment. If the newest deployment is broken, redeploy the
    previous successful one from the Railway dashboard, then run the smoke check again:
    `node tools/deployment-smoke.cjs https://playbookbp.com/`.
+5. If the step "Sign-in and data backend answers" failed, the pages load but nobody can sign in or read their
+   data. The step prints the backend host it asked and what came back. No answer at all (`ENOTFOUND`) is what a
+   paused Supabase project looks like: open the project in the Supabase dashboard and restore it, wait for it
+   to report healthy, then run `node tools/deployment-smoke.cjs https://playbookbp.com/ --backend`. This step was
+   added after the project sat paused in December 2026 while the page check stayed green.
 
 ## Database posture
 
@@ -134,7 +139,12 @@ Never executed.
 
 ## Deployments
 
-- **The site.** Merging to `main` makes Railway build the static site from `Dockerfile` and `Caddyfile`.
+- **The site.** A merge to `main` reaches playbookbp.com through `.github/workflows/deploy.yml`. It runs when CI
+  passes on that push, deploys the static site to Railway from `Dockerfile` and `Caddyfile`, and waits for the
+  live site to serve the new version. Railway's own build-on-push has been off since 2026-10-24. The workflow
+  needs the repository secret `RAILWAY_TOKEN`. Without it the run fails at "Check the deploy token is set" and
+  the site stays on the previous version. On 2026-12-23 the secret had not been added and the only run of the
+  workflow had failed there, so look at the last `Deploy` run before treating a merge as live.
   Afterwards run `node tools/deployment-smoke.cjs https://playbookbp.com/`. The version it expects is
   `EXPECTED_CACHE` in that file, and it must match `sw.js`.
 - **Database migrations and edge functions are not deployed by a merge.** Apply them separately, with the

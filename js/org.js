@@ -5,9 +5,10 @@
 // onboarding-prefill already shipped; this is what actually links a child to
 // the roster and grants a real read). teams.created_by is the org admin —
 // no separate admin account type, same as "coach" is a grant, not a signup.
-// The read ceiling matches coach exactly: athletes, athlete_sports,
-// measurements, plus which coaches are connected — never coach_updates
-// content. Enforced server-side by add_org_roster_access's RLS, not by this
+// What it reads about an athlete: a first name, a date of birth and a sex at birth
+// (rosterAthletes below), their sports and measurements, plus which coaches are
+// connected — never coach_updates content. Enforced server-side by
+// add_org_roster_access's RLS and public.roster_athletes(), not by this
 // file hiding a button. See TEAM-CONNECT-EXPANSION-PLAN.md Part D.
 
 function orgCode(){
@@ -134,21 +135,25 @@ function openAthleteRosterMemberships(){
 
 // ---- entry point from Account: your own roster(s), or start one ----
 async function openMyOrg(){
-  root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading" style="border-top-color:var(--green);border-color:var(--line)"></div><div>Loading…</div></div>`;
+  root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading"></div><div>Loading…</div></div>`;
+  // Nothing checked that this page was still wanted when its read came back: going Back while it loaded drew the
+  // screen the person went to, and then this list over it. The spinner above is this call's mark. Once anything
+  // else has redrawn the page the mark is gone, and this call stops.
+  const shown=root.firstElementChild, current=()=>root.firstElementChild===shown;
   let teams=[];
   try{
     const { data, error }=await sb.from('teams').select('id,name,sport_key,join_code,is_active')
       .eq('created_by',state.user.id).order('created_at',{ascending:true});
     if(error) throw error; teams=data||[];
-  }catch(err){ console.error(err); return orgError(openMyOrg); }
+  }catch(err){ console.error(err); if(!current()) return; return orgError(openMyOrg); }
+  if(!current()) return;
   if(!teams.length) return openOrgCreate();
   root.innerHTML = H`<div class="app-pad org-page" style="padding-top:26px">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-      <h1 style="font-size:22px">Your rosters</h1><button class="pill" id="orgDone">Done</button>
+      <h1 style="font-size:22px">Your rosters</h1><button class="pill" id="orgDone" data-back="1">Done</button>
     </div>
-    ${teams.map(t=>H`<button class="card app-pad" data-t="${esc(t.id)}" style="width:100%;text-align:left;display:block;margin-bottom:10px;border:none;cursor:pointer">
-      <b style="font-size:15px">${esc(t.name)}</b>
-      <div style="color:var(--muted);font-size:12.5px;margin-top:2px">${esc(sportName(t.sport_key)||'—')}${t.is_active?'':' · inactive'}</div>
+    ${teams.map(t=>H`<button class="card app-pad opens" data-t="${esc(t.id)}">
+      <span><b>${esc(t.name)}</b><small>${esc(sportName(t.sport_key)||'—')}${t.is_active?'':' · inactive'}</small></span><i>›</i>
     </button>`).join('')}
     <button class="btn ghost" id="orgNew" style="margin-top:6px">Start another roster</button>
   </div>`;
@@ -162,7 +167,7 @@ function sportName(k){ return state.ref?.sports.find(x=>x.key===k)?.name || k ||
 function orgError(retry){
   root.innerHTML = H`<div class="app-pad org-page" style="padding-top:26px">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-      <h1 style="font-size:22px">Organization</h1><button class="pill" id="orgErrDone">Done</button>
+      <h1 style="font-size:22px">Organization</h1><button class="pill" id="orgErrDone" data-back="1">Done</button>
     </div>
     <div class="card app-pad"><div class="empty">Couldn't load. Check your connection and retry.</div>
       <button class="btn ghost" id="orgErrRetry" style="margin-top:12px">Retry</button></div>
@@ -176,7 +181,7 @@ async function openOrgCreate(){
   const sports=state.ref?.sports||[];
   root.innerHTML = H`<div class="app-pad org-page org-create" style="padding-top:26px">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-      <h1 style="font-size:22px">Start a roster</h1><button class="pill" id="orgCancel">Cancel</button>
+      <h1 style="font-size:22px">Start a roster</h1><button class="pill" id="orgCancel" data-back="1">Cancel</button>
     </div>
     <p style="color:var(--muted);font-size:13px;margin:0 0 16px">For a team, league, or club — one roster you
       can see all at once, and the coaches connected to it. Stats and measurements only, same ceiling as
@@ -227,48 +232,81 @@ async function openOrgCreate(){
       if(!created){err.textContent='Could not generate a unique code — try again.';return;}
       logUsageEvent('org_roster_created');
       toast('Roster created 🎉');
-      await openOrgRoster(created.id);
-      }catch(error){console.error(error);err.textContent='Could not create that — check your connection and try again.';}
+      if(btn.isConnected!==false) await openOrgRoster(created.id);   // unless they have gone back meanwhile
+      }catch(error){console.error(error);err.textContent='Could not create that — check your connection and try again.';
+        if(btn.isConnected===false) toast('That roster was not created. Check your connection and try again.');}   // they have gone back
     finally{btn.innerHTML='Create roster';btn.disabled=false;}
   };
 }
 
+// The athletes on one roster, as the account that runs it may see them. public.roster_athletes() answers that account
+// and nobody else, and gives an id, a first name, a date of birth and a sex at birth. The rest of the child's record,
+// their parents' heights among it, used to come with a read of the table. Each screen asks for the columns it shows.
+// The site can reach people before the migration that adds the function does; until it has, the table is read as before.
+// `page` adds an order or a range. js/org-composition.js and js/org-insights.js use this too.
+async function rosterAthletes(teamId, ids, columns, page=query=>query){
+  const read=source=>page(source.select(columns).in('id',ids));
+  const result=await read(sb.rpc('roster_athletes',{target_team:teamId}));
+  const missing=result.error&&(result.error.code==='PGRST202'||result.error.code==='42883');
+  return missing?read(sb.from('athletes')):result;
+}
+
 // ---- the roster-wide table + coach-connection oversight ----
+// The roster's measurements are read this many rows at a time, for at most this many pages (50,000 rows).
+const ORG_MEAS_PAGE=500, ORG_MEAS_PAGES=100;
 async function openOrgRoster(teamId){
   logUsageEvent('org_roster_viewed');
-  root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading" style="border-top-color:var(--green);border-color:var(--line)"></div><div>Loading…</div></div>`;
+  root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading"></div><div>Loading…</div></div>`;
+  // The same mark as openMyOrg: once anything else has redrawn the page, this call stops instead of drawing over it.
+  const shown=root.firstElementChild, current=()=>root.firstElementChild===shown;
   let team, memberships=[], athletes=[], sports=[], meas=[], access=[];
   try{
     const { data:t, error:te }=await sb.from('teams').select('*').eq('id',teamId).maybeSingle();
+    if(!current()) return;
     if(te) throw te; if(!t){ toast('Roster not found'); return renderApp('account'); }
     team=t;
     const { data:tm, error:tme }=await sb.from('team_memberships').select('athlete_id').eq('team_id',teamId);
+    if(!current()) return;
     if(tme) throw tme; memberships=tm||[];
     const ids=memberships.map(m=>m.athlete_id);
     if(ids.length){
+      // Order fully, not just by date. measured_on is a DATE and one body scan writes
+      // twenty-five rows sharing it, so ordering by date alone leaves the winner of the
+      // tie to Postgres — and the roster card showed a different one of the athlete’s
+      // twenty-five metrics between page loads. Same fault the goals query fixed in
+      // screen-week.js. created_at breaks the tie by what was actually recorded last,
+      // and id makes it total.
+      const measQuery=()=>sb.from('measurements').select('id,athlete_id,metric_key,value,unit,measured_on,created_at').in('athlete_id',ids)
+        .order('measured_on',{ascending:false}).order('created_at',{ascending:false}).order('id',{ascending:false});
       const [a,s,m,ac]=await Promise.all([
-        sb.from('athletes').select('id,first_name,birthdate').in('id',ids),
+        rosterAthletes(teamId,ids,'id,first_name,birthdate'),
         sb.from('athlete_sports').select('athlete_id,sport_key,positions,level,is_primary').in('athlete_id',ids),
-        // Order fully, not just by date. measured_on is a DATE and one body scan writes
-        // twenty-five rows sharing it, so ordering by date alone leaves the winner of the
-        // tie to Postgres — and the roster card showed a different one of the athlete’s
-        // twenty-five metrics between page loads. Same fault the goals query fixed in
-        // screen-week.js. created_at breaks the tie by what was actually recorded last,
-        // and id makes it total.
-        sb.from('measurements').select('id,athlete_id,metric_key,value,unit,measured_on,created_at').in('athlete_id',ids)
-          .order('measured_on',{ascending:false}).order('created_at',{ascending:false}).order('id',{ascending:false}),
+        measQuery().limit(ORG_MEAS_PAGE),
         sb.from('athlete_access').select('athlete_id,guardian_id').in('athlete_id',ids).eq('role','coach').is('revoked_at',null),
       ]);
+      if(!current()) return;
       const failed=[a,s,m,ac].find(result=>result.error);
       if(failed) throw failed.error;
       athletes=a.data||[]; sports=s.data||[]; meas=m.data||[]; access=ac.data||[];
+      // This read had no page size, so the API's own row limit cut it short without saying so. One body scan writes
+      // up to 25 rows; on a big roster only the newest rows came back, and every athlete whose readings were older
+      // showed "No stats yet" on the card and "No measurements recorded yet." in the detail. The rest is now read a
+      // page at a time in the same total order, so the pages join up. The page count is bounded so that a reply
+      // which never comes back short cannot keep this loading for ever; past it the oldest readings are left out.
+      for(let page=1, last=meas.length; last>=ORG_MEAS_PAGE && page<ORG_MEAS_PAGES; page++){
+        const more=await measQuery().range(page*ORG_MEAS_PAGE, (page+1)*ORG_MEAS_PAGE-1);
+        if(!current()) return;
+        if(more.error) throw more.error;
+        last=(more.data||[]).length; meas=meas.concat(more.data||[]);
+      }
     }
-  }catch(err){ console.error(err); return orgError(()=>openOrgRoster(teamId)); }
+  }catch(err){ console.error(err); if(!current()) return; return orgError(()=>openOrgRoster(teamId)); }
 
   const coachIds=Array.from(new Set(access.map(r=>r.guardian_id)));
   const coachName=new Map();
   if(coachIds.length){
     const { data:gs }=await sb.from('guardians').select('id,display_name').in('id',coachIds);
+    if(!current()) return;
     (gs||[]).forEach(g=>coachName.set(g.id,(g.display_name||'').trim()||'A coach'));
   }
 
@@ -283,7 +321,7 @@ async function openOrgRoster(teamId){
 
   root.innerHTML = H`<div class="app-pad org-page" style="padding-top:22px">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-      <button class="pill" id="orgBack">‹ Rosters</button><button class="pill" id="orgDone2">Done</button>
+      <button class="pill" id="orgBack" data-back="2">‹ Rosters</button><button class="pill" id="orgDone2">Done</button>
     </div>
     <h1 style="font-size:22px;margin:0 0 2px">${esc(team.name)}</h1>
     <p style="color:var(--muted);font-size:13px;margin:0 0 14px">${esc(sportName(team.sport_key))}${team.level?' · '+esc(team.level):''} · ${rows.length} on roster</p>
@@ -304,19 +342,11 @@ async function openOrgRoster(teamId){
         const spLabel=sp?[sportName(sp.sport_key),(sp.positions||[]).join('/'),sp.level].filter(Boolean).join(' · '):'—';
         const latest=latestByAthlete[a.id];
         const coaches=coachesByAthlete[a.id]||[];
-        return H`<button class="card app-pad" data-a="${esc(a.id)}" style="width:100%;text-align:left;display:block;margin-bottom:10px;border:none;cursor:pointer">
-          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px">
-            <div style="min-width:0">
-              <b style="font-size:15px">${esc(a.first_name)}${age!=null?', '+age:''}</b>
-              <div style="color:var(--muted);font-size:12.5px;margin-top:2px">${esc(spLabel)}</div>
-            </div>
-            <div style="text-align:right;flex:none">
-              ${latest?H`<b style="font-size:13px">${esc(fmtMeasure(latest.metric_key,latest.value,latest.unit))}</b>
-                <div style="font-size:11px;color:var(--muted)">${esc(metricName(latest.metric_key))}</div>`
-                :`<span style="font-size:12px;color:var(--muted)">No stats yet</span>`}
-            </div>
-          </div>
-          ${coaches.length?H`<p style="font-size:11.5px;color:var(--muted);margin:8px 2px 0">Connected: ${esc(coaches.join(', '))}</p>`:''}
+        return H`<button class="card app-pad opens" data-a="${esc(a.id)}">
+          <span><b>${esc(a.first_name)}${age!=null?', '+age:''}</b><small>${esc(spLabel)}</small>
+            ${coaches.length?H`<small>Connected: ${esc(coaches.join(', '))}</small>`:''}</span>
+          <span class="end">${latest?H`<b>${esc(fmtMeasure(latest.metric_key,latest.value,latest.unit))}</b>
+            <small>${esc(metricName(latest.metric_key))}</small>`:'<small>No stats yet</small>'}</span><i>›</i>
         </button>`;
       }).join('')
       : `<div class="card app-pad"><div class="empty">Nobody's joined yet — share the code above.</div></div>`}

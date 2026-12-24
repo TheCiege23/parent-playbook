@@ -10,7 +10,7 @@ async function afterLogin(){
     // Account-last onboarding: the profile was built before the account existed and
     // stashed on this device. A session now exists, so finish the job silently — the
     // parent should land on the week they were already shown, not fill it in twice.
-    const pending = (typeof obReadStash==='function') ? obReadStash() : null;
+    const pending = pendingProfileForThisAccount();
     if(pending){
       document.body.classList.remove('auth'); setAppBg();
       root.innerHTML = H`<div class="center-screen"><span class="spinner" role="status" aria-label="Loading"></span><div>Building ${esc(pending.athlete.first)}'s playbook…</div></div>`;
@@ -37,7 +37,10 @@ async function afterLogin(){
   // honour a deep link (#growth) on refresh; anything else — including leftover
   // Supabase token fragments — falls back to the week
   const tab=(location.hash||'').slice(1);
-  renderApp(APP_TABS.includes(tab)?tab:'week');
+  const drawn=renderApp(APP_TABS.includes(tab)?tab:'week');
+  // Anything saved with no signal is sent now. It waits for the first screen, so a Week that was read before the
+  // ticks arrived is redrawn with them (owSync redraws the Week only when the Week is what is showing).
+  if(typeof owSync==='function') Promise.resolve(drawn).then(()=>owSync(), ()=>owSync()).catch(()=>{});
   // If the last page life ended mid-scan, say so. Without this the parent is silently
   // dumped back on a settings screen with four photos taken and nothing to show for it,
   // which reads as the feature being broken rather than the OS reclaiming memory.
@@ -50,6 +53,54 @@ async function afterLogin(){
   if(typeof speedScanWasInterrupted === 'function' && speedScanWasInterrupted()){
     setTimeout(spdInterruptedNotice, 400);
   }
+  offerPendingProfile();
+  return drawn;   // boot() waits for the first screen, not only for the list of children (see bootSlow, js/init.js)
+}
+
+// A profile built before signing in is held on this device (onboarding.js), and a phone or laptop can be
+// shared. It is finished only for the account whose email it was saved with. Until 2026-12-23 it was replayed
+// for whichever account with no child signed in next on this browser within seven days: that account got
+// someone else's child, with the consent boxes the other person ticked recorded as its own. Anyone else's is
+// left where it is and never shown. The person it belongs to was told it is "held on this device until you
+// confirm", and their partner signing in while they wait for the email must not lose it. It goes after seven
+// days (OB_STASH_TTL). One with no email on it can never be matched to anybody, so that one goes now.
+function pendingProfileForThisAccount(){
+  const pending = (typeof obReadStash==='function') ? obReadStash() : null;
+  if(!pending) return null;
+  const saved = String(pending.email||'').trim().toLowerCase();
+  const mine = String((state.user&&state.user.email)||'').trim().toLowerCase();
+  if(saved && mine && saved===mine) return pending;
+  if(!saved && typeof obClearStash==='function') obClearStash();
+  return null;
+}
+// The same profile, for an account that already has a child. This is the parent who built a second child's
+// profile from the public page, was told "you already have an account" and logged in: the profile used to be
+// dropped without a word, because only an account with no child replayed it. They are asked, not signed up to
+// it: the same child may have been entered again on another device since, and adding it unasked would make
+// a duplicate.
+function offerPendingProfile(){
+  const pending = pendingProfileForThisAccount();
+  if(!pending || typeof sheet!=='function') return;
+  const first = String(pending.athlete.first||'').trim(), bd = String(pending.athlete.bd||'');
+  const already = (state.athletes||[]).some(a=>String(a.first_name||'').trim().toLowerCase()===first.toLowerCase()
+    && String(a.birthdate||'')===bd);
+  if(already){ obClearStash(); return; }
+  const nm = esc(first);
+  const bg = sheet(H`<h3>Finish ${nm}'s profile?</h3>
+    <p style="color:var(--muted);font-size:13.5px;margin:6px 0 16px;line-height:1.5">You started a profile for ${nm} on this
+      device before you logged in. Add ${nm} to your account, or discard what you entered.</p>
+    <button class="btn" id="pendingAdd">Add ${nm}</button>
+    <button class="btn ghost" id="pendingDiscard" style="margin-top:10px">Discard it</button>`);
+  bg.querySelector('#pendingDiscard').onclick=()=>{ obClearStash(); bg.remove(); };
+  bg.querySelector('#pendingAdd').onclick=async()=>{
+    let familyId;
+    try{ familyId = await myFamilyId(); }
+    catch(e){ toast('That did not load. Check your connection and try again.'); return; }
+    if(bg.isConnected===false) return;        // closed again first. It is offered the next time the app opens
+    bg.remove();
+    obReset({ ...pending, mode: familyId?'addChild':'create', familyId: familyId||null });
+    return finishOnboarding();
+  };
 }
 
 // The household this user already belongs to, if any. `fm_select` exposes every member
@@ -58,7 +109,9 @@ async function afterLogin(){
 async function myFamilyId(){
   const { data, error } = await sb.from('family_members')
     .select('family_id,role,created_at').eq('guardian_id', state.user.id).order('created_at');
-  if(error){ console.error(error); return null; }
+  // A lookup that failed is not "no household". Taken for that, a dropped connection sent a parent who has one into
+  // setting up a second, which leaves the first one's members and invitations behind.
+  if(error){ console.error(error); throw error; }
   if(!data || !data.length) return null;
   return (data.find(m=>m.role==='owner') || data[0]).family_id;
 }
@@ -74,7 +127,7 @@ async function hasOwnedRoster(){
 async function hadSharedAccess(){
   const { data, error } = await sb.from('athlete_access')
     .select('athlete_id').eq('guardian_id', state.user.id).limit(1);
-  if(error){ console.error(error); return false; }
+  if(error){ console.error(error); throw error; }   // not "never had any", for the same reason as myFamilyId()
   return !!(data && data.length);
 }
 
@@ -98,27 +151,35 @@ function renderNoAccess(){
 }
 
 // From Your training with no child profile yet: set one up, inside the household the parent already belongs to if
-// there is one. The #adult address is cleared first, so finishing setup lands on the child's week, not back here.
+// there is one. The questions get an entry of their own with no section in its address, so finishing setup lands on the
+// child's week, and Back from the first question comes back here.
 async function startChildSetup(){
+  let familyId;
+  try{ familyId = await myFamilyId(); }
+  catch(e){ toast('That did not load. Check your connection and try again.'); return; }
   try{
     const params=new URLSearchParams(location.search);
     params.delete('account'); params.delete('login');
     const query=params.toString();
-    history.replaceState(null,'',location.pathname+(query?'?'+query:''));
+    history.pushState(null,'',location.pathname+(query?'?'+query:''));
   }catch(e){}
-  const familyId = await myFamilyId();
   if(familyId){ document.body.classList.remove('auth'); setAppBg(); obReset({ mode:'addChild', familyId }); return obStep(); }
   return renderOnboarding();
 }
-// Sign out from a screen that has no top bar of its own.
+// The one way out of the app, from every screen that offers it. This phone's reminders go first, while the sign-in still
+// allows it, but with the server out of reach that is not waited on: it was half a minute in which nothing happened.
 async function logOutOfApp(){
-  await releasePushOnThisDevice(); await sb.auth.signOut();
-  state.user=null; state.athletes=[]; state.active=null; renderAuth('login');
+  await Promise.race([releasePushOnThisDevice(), new Promise(done=>setTimeout(done,3000))]);
+  await ppSignOut();
+  // The answers of the last sign-up or added child are the last person's too: a child's name and birth date, an email
+  // address and the consents ticked for them. "Start free" went on from there for whoever used the phone next.
+  obReset();
+  state.user=null; state.athletes=[]; state.active=null; state.shownTab=null; renderAuth('login');
 }
 
 // The athletes this account is here FOR: children in a household it belongs to, and children it was
-// invited to (co-parent, family view, coach). Row-level security also returns every child on a roster
-// this account runs, so that "Your rosters" can list them. Those are another family's children. Left
+// invited to (co-parent, family view, coach). Until the migration 20261223184000 is applied, row-level security also
+// returns every child on a roster this account runs, and those are another family's children. Left
 // in state.athletes they showed up in the Switch list and opened in the full parent shell as "owner",
 // with every save refused by the database, and a coach with no child of their own landed on one at login.
 // The two lookups mirror private.can_view_athlete() and the coach grant; the roster screens query the
@@ -165,6 +226,7 @@ function authRedirectUrl(){
 function renderAuth(mode='login', prefill=''){
   const organizationEntry = location.hash==='#account' || /[?&]account=1(?:&|$)/.test(location.search||'');
   const invitedEntry = !!inviteTokenFromUrl();
+  try{ sessionStorage.removeItem('pp_entry'); }catch(e){}       // a reload comes back to this form (boot, js/init.js)
   document.body.classList.add('auth'); setAppBg();
   root.innerHTML = H`
   <div class="authwrap">
@@ -174,16 +236,13 @@ function renderAuth(mode='login', prefill=''){
       <p style="margin:7px 0 0;font-size:14px">Coach your young athlete with confidence.</p>
     </div>
     <div class="glass">
-      <div class="steps" style="margin-bottom:15px">
-        <i class="${mode==='signup'?'on':''}"></i><i class="${mode==='login'?'on':''}"></i>
-      </div>
       <h2 style="font-size:20px;margin-bottom:2px">${mode==='signup'?'Create your account':'Welcome back'}</h2>
       <p style="color:var(--muted);font-size:13.5px;margin:0 0 16px">
         ${mode==='signup'?(invitedEntry?'Create your own account to accept the family\'s invitation.':organizationEntry?'Create an account to manage your team or organization. No child profile is required.':'You create the account. Your child gets a profile you own and control.'):'Log in to your dashboard.'}
       </p>
       <form id="authform" novalidate>
         <div class="field"><label for="email">Email</label><input id="email" type="email" autocomplete="email" placeholder="you@email.com" value="${esc(prefill)}"/></div>
-        <div class="field"><label for="pw">Password</label><input id="pw" type="password" autocomplete="${mode==='signup'?'new-password':'current-password'}" placeholder="At least 8 characters"/></div>
+        <div class="field"><label for="pw">Password</label><input id="pw" type="password" autocomplete="${mode==='signup'?'new-password':'current-password'}" placeholder="${mode==='signup'?'At least 8 characters':'Your password'}"/></div>
         ${mode==='signup' ? H`<label class="agree-row" for="agree" style="display:flex;align-items:flex-start;gap:9px;margin:14px 0 4px;font-size:13.5px;color:var(--muted);line-height:1.45;cursor:pointer">
           <input id="agree" type="checkbox" style="margin-top:3px;flex:none"/>
           <span>${organizationEntry||invitedEntry?'I agree to the':'I am the parent or legal guardian, and I agree to the'}
@@ -200,6 +259,7 @@ function renderAuth(mode='login', prefill=''){
           : `New here? <a href="#" id="swap">${organizationEntry||invitedEntry?'Create a free account':"Start your athlete's playbook"}</a>`}
       </p>
       ${mode==='login' ? `<p class="muted-note" style="margin-top:2px"><a href="#" id="forgot">Forgot password?</a></p>` : ''}
+      ${invitedEntry ? `<p class="muted-note" style="margin-top:2px"><a href="#" id="toInvite" data-back="1">Back to the invitation</a></p>` : ''}
     </div>
     ${mode==='login' ? `<p class="authlegal">By continuing you accept our
       <a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a> and
@@ -212,6 +272,8 @@ function renderAuth(mode='login', prefill=''){
     if(mode==='login') return organizationEntry||invitedEntry?renderAuth('signup'):renderOnboarding();
     renderAuth('login'); };
   { const f=$("#forgot"); if(f) f.onclick=e=>{ e.preventDefault(); renderForgot($("#email").value.trim()); }; }
+  // Who sent it, for which child, and the code to keep handy are all on the invitation, and there was no way back to it.
+  { const i=$("#toInvite"); if(i) i.onclick=e=>{ e.preventDefault(); renderRedeem(inviteTokenFromUrl()); }; }
   // A real <form> so Enter submits and password managers recognise the login.
   $("#authform").onsubmit = async (ev)=>{
     ev.preventDefault();
@@ -225,6 +287,7 @@ function renderAuth(mode='login', prefill=''){
       if(agree && !agree.checked){ errEl.textContent=organizationEntry||invitedEntry?'Please agree to the Privacy Policy and Terms.':"Please confirm you're the parent or legal guardian and agree to the Privacy Policy and Terms."; return; }
     }
     const btn=$("#go"); const label=btn.textContent; btn.innerHTML='<span class="spinner" role="status" aria-label="Loading"></span>'; btn.disabled=true;
+    let entered=false;                       // logged in, and it is the app that is opening now
     try{
       let res;
       if(mode==='signup'){
@@ -251,8 +314,12 @@ function renderAuth(mode='login', prefill=''){
       // would fail the code check and dead-end someone in the second after they created
       // an account. renderRedeem asks for the code and then accepts.
       if(token) return renderRedeem(token);
+      entered=true;
       await afterLogin();
     }catch(err){
+      // The form is gone once "Building …'s playbook" is up, and what went wrong was written into it: that page stayed for
+      // good. It is said on a page of its own, as after a new password.
+      if(entered && btn.isConnected===false){ console.error(err); return bootError(err); }
       const msg=err.message||'';
       errEl.textContent = friendlyAuthErr(msg);
       // Don't offer "resend" when the mail server is what failed — there is no account to
@@ -330,7 +397,7 @@ function renderForgot(prefill=''){
         <div class="err" id="autherr"></div>
         <button class="btn" id="send" type="submit">Send reset link</button>
       </form>
-      <p class="muted-note"><a href="#" id="back">Back to log in</a></p>
+      <p class="muted-note"><a href="#" id="back" data-back="${inviteTokenFromUrl()?2:1}">Back to log in</a></p>
     </div>
   </div>`;
   $("#back").onclick=e=>{ e.preventDefault(); renderAuth('login', $("#email").value.trim()); };
@@ -348,7 +415,7 @@ function renderForgot(prefill=''){
       <div class="avatar" style="width:56px;height:56px;border-radius:16px;font-size:24px;margin:0 auto 16px;background:var(--amber)">✉️</div>
       <h2 style="font-size:22px">Check your email</h2>
       <p style="color:var(--muted);margin:10px auto 0;max-width:320px">If an account exists for <b>${esc(email)}</b>, a password reset link is on its way. Open it, set a new password, and you'll be logged in.</p>
-      <div style="max-width:300px;margin:26px auto 0"><button class="btn ghost" id="back2">Back to log in</button></div>
+      <div style="max-width:300px;margin:26px auto 0"><button class="btn ghost" id="back2" data-back="${inviteTokenFromUrl()?2:1}">Back to log in</button></div>
     </div>`;
     $("#back2").onclick=()=>renderAuth('login', email);
   };
@@ -386,7 +453,7 @@ function renderResetPassword(){
     state.user=data.user||state.user;
     toast('Password updated 🔒');
     document.body.classList.remove('auth');
-    await afterLogin();
+    try{ await afterLogin(); }catch(err){ console.error(err); bootError(err); }   // the form is done with, so not on it
   };
 }
 
@@ -395,7 +462,7 @@ function renderConfirmNotice(email){
     <div class="avatar" style="width:56px;height:56px;border-radius:16px;font-size:24px;margin:0 auto 16px;background:var(--amber)">✓</div>
     <h2 style="font-size:22px">Check your email</h2>
     <p style="color:var(--muted);margin:10px auto 0;max-width:300px">We sent a confirmation link to <b>${esc(email)}</b>. Tap it, then come back and log in.</p>
-    <div style="max-width:300px;margin:26px auto 0"><button class="btn ghost" id="back">Back to log in</button></div>
+    <div style="max-width:300px;margin:26px auto 0"><button class="btn ghost" id="back" data-back="${inviteTokenFromUrl()?2:1}">Back to log in</button></div>
   </div>`;
   $("#back").onclick=()=>renderAuth('login');
 }

@@ -47,7 +47,7 @@ const PINNED = { three: '0.160.0', 'heic-to': '1.5.2', '@mediapipe/tasks-vision'
 
 export const REWRITES = {
   'index.html': [
-    ['<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>',
+    ['<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js" integrity="sha384-8iyj9fdzaHyaEbnrpV+/XO7DfQDpyCLUCXjvf8ZUSCdo2V6Tl2aFEkgp+PKsaN+p" crossorigin="anonymous"></script>',
      '<script src="/vendor/supabase.js"></script>'],
     ['"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"',
      '"three":"/vendor/three/build/three.module.js"'],

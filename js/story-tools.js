@@ -3,10 +3,10 @@ function storyDismiss(bg,card,label='Close'){
   card.insertAdjacentHTML('beforeend','<div class="story-tools-footer"><button class="btn ghost" data-story-close>'+esc(label)+'</button></div>');
   card.querySelector('[data-story-close]').onclick=()=>bg.remove();
 }
-async function storyMutation(fn,button,{current,success,failure}){
+async function storyMutation(fn,button,{current,success,failure,left}){
   const previous=button.type==='checkbox'?!button.checked:undefined;button.disabled=true;
   try{if(!current())return;const result=await fn();if(result.error)throw result.error;if(current())success();}
-  catch(error){if(previous!==undefined)button.checked=previous;if(current())failure(error);}
+  catch(error){if(previous!==undefined)button.checked=previous;if(current())failure(error);else if(left)left(error);}
   finally{button.disabled=false;}
 }
 async function storyReviewRequest(body){
@@ -33,13 +33,17 @@ async function refreshStoryReviewAlert(){
     target.innerHTML=count?`<div class="app-pad" style="padding-top:0;padding-bottom:10px"><button class="btn ghost" data-story-review-alert>${count===1?'1 Story contribution needs':count+' Story contributions need'} your approval</button></div>`:'';
   }catch(error){
     if(!current())return;
+    // With no connection the approvals cannot open either, so the card only pushed the week down the page.
+    if(typeof navigator!=='undefined'&&navigator.onLine===false){target.hidden=true;return;}
     target.hidden=false;target.innerHTML='<div class="app-pad" style="padding-top:0;padding-bottom:10px"><button class="btn ghost" data-story-review-alert>Check Story approvals</button><p class="muted-note">The approval count could not load.</p></div>';
   }
   if(!current())return;
   const button=target.querySelector('[data-story-review-alert]');if(button)button.onclick=()=>{if(current())openStoryCollaboration();};
 }
 
-async function openStoryCollaboration(){
+// `resumeAt` is where the sheet was scrolled when a saved change reloaded it (see refresh below). Every other caller passes
+// nothing, or the click event from the coach screen's button, and both open at the top.
+async function openStoryCollaboration(resumeAt){
   const athleteId=state.active.id,userId=state.user.id,parent=state.canEdit!==false&&state.role!=='coach';
   const {bg,card}=storyPanel(parent?'Coach story contributions':'Shared highlights & contributions');
   const current=()=>bg.isConnected&&state.active?.id===athleteId&&state.user?.id===userId;
@@ -60,8 +64,12 @@ async function openStoryCollaboration(){
       ${parent?coaches.map(c=>{const id=c.guardian_id,enabled=(grants.data||[]).some(g=>g.coach_id===id&&g.enabled);return `<section class="card app-pad" style="margin:12px 0"><label><input type="checkbox" data-grant="${esc(id)}" ${enabled?'checked':''}> Allow ${esc(names[id]||'Coach')} to contribute</label>${enabled?(media.data||[]).map(m=>`<label style="display:block;margin:12px 0"><input type="checkbox" data-share="${esc(m.id)}" data-coach="${esc(id)}" ${(shared.data||[]).some(s=>s.media_id===m.id&&s.coach_id===id)?'checked':''}> Share ${esc(m.caption||m.kind)}</label>`).join(''):''}</section>`;}).join('')||'<p>No connected coaches. Invite a coach through Profile first.</p>':`<h4>Selected family highlights</h4>${(media.data||[]).map(m=>`<article class="card app-pad">${fileHTML(m.kind,m.path,'athlete-media')}<h4>${esc(m.caption||'Shared highlight')}</h4></article>`).join('')||'<p>No highlights have been shared with you.</p>'}`}
       <h4>Contributions</h4>${(submissions.data||[]).map(c=>`<article class="card app-pad" style="margin:12px 0"><p>${esc(c.status)} · ${c.author_id===userId?'You':'Contributor'}</p><h4>${esc(c.title)}</h4><p>${esc(c.note||'')}</p>${c.storage_path?fileHTML(c.kind,c.storage_path,'story-contributions'):''}${parent&&c.status==='pending'?`<button class="btn sm amber" data-review="${esc(c.id)}" data-decision="approved">Approve</button> <button class="btn sm ghost" data-review="${esc(c.id)}" data-decision="rejected">Reject</button>`:''}</article>`).join('')||'<p>No contributions yet.</p>'}
       ${parent||(grants.data||[]).some(g=>g.coach_id===userId&&g.enabled)?'<button class="btn amber" id="storySubmit">Submit a contribution</button>':'<p>Ask the parent to enable Story contributions.</p>'}<p id="collabMessage" role="status"></p><button class="btn ghost" id="collabClose">Close</button>`;
-    const refresh=()=>{bg.remove();refreshStoryReviewAlert();openStoryCollaboration();};
-    const write=(fn,button)=>storyMutation(fn,button,{current,success:refresh,failure:()=>{card.querySelector('#collabMessage').textContent='Could not save. Your change was not applied. Check your connection and retry.';}});
+    // Every saved tick, Approve and Reject reloads this sheet, and the reload always came back at the top: in a long
+    // list the place was lost after each tick. The reload is now handed where the sheet was and returns to it.
+    if(resumeAt>0)card.scrollTop=resumeAt;
+    const refresh=()=>{const at=card.scrollTop;bg.remove();refreshStoryReviewAlert();openStoryCollaboration(at);};
+    const write=(fn,button)=>storyMutation(fn,button,{current,success:refresh,failure:()=>{card.querySelector('#collabMessage').textContent='Could not save. Your change was not applied. Check your connection and retry.';},
+      left:()=>{if(state.user?.id===userId)toast('Could not save. Your change was not applied.');}});     // closed while it was saving
     card.querySelectorAll('[data-grant]').forEach(b=>b.onchange=()=>write(()=>sb.from('story_coach_grants').upsert({athlete_id:athleteId,coach_id:b.dataset.grant,enabled:b.checked}),b));
     card.querySelectorAll('[data-share]').forEach(b=>b.onchange=()=>write(()=>b.checked?sb.from('story_shared_media').insert({media_id:b.dataset.share,coach_id:b.dataset.coach}):sb.from('story_shared_media').delete().eq('media_id',b.dataset.share).eq('coach_id',b.dataset.coach),b));
     card.querySelectorAll('[data-review]').forEach(b=>b.onclick=()=>write(()=>sb.rpc('review_story_contribution',{contribution_id:b.dataset.review,decision:b.dataset.decision}),b));
@@ -71,7 +79,7 @@ async function openStoryCollaboration(){
 function openStoryContribution(athleteId){
   const userId=state.user?.id;
   const {bg,card}=storyPanel('Submit a story contribution');
-  card.innerHTML='<h3>Submit a story contribution</h3><p>The parent reviews this before it enters the story.</p><label for="scTitle">Title</label><input id="scTitle" maxlength="160" placeholder="60-yard touchdown"><label for="scNote">Note</label><textarea id="scNote" maxlength="4000"></textarea><label for="scFile">Photo or video (optional)</label><input id="scFile" type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm"><p>Up to 100 MB. Use a short clip.</p><p id="scError" role="alert"></p><button class="btn amber" id="scSave">Submit for approval</button>';
+  card.innerHTML='<h3>Submit a story contribution</h3><p>The parent reviews this before it enters the story.</p><label for="scTitle">Title</label><input id="scTitle" maxlength="160" placeholder="60-yard touchdown"><label for="scNote">Note</label><textarea id="scNote" maxlength="4000"></textarea><label for="scFile">Photo or video (optional)</label><input id="scFile" type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm"><p>Up to 100 MB. Use a short clip.</p><p class="err" id="scError" role="alert"></p><button class="btn amber" id="scSave">Submit for approval</button>';
   storyDismiss(bg,card,'Cancel');
   const current=()=>bg.isConnected&&state.active?.id===athleteId&&state.user?.id===userId;
   card.querySelector('#scSave').onclick=async()=>{
@@ -84,10 +92,12 @@ function openStoryContribution(athleteId){
       if(file&&!extensions[file.type])throw Error('Use a supported photo or video format.');
       row={id,athlete_id:athleteId,author_id:userId,title,note:card.querySelector('#scNote').value.trim()||null,kind,status:'pending',storage_path:file?athleteId+'/'+id+'.'+extensions[file.type]:null};
       const created=await sb.from('story_contributions').insert(row);if(created.error)throw created.error;
-      if(!current())return;
+      // From here it is finished whether or not the sheet is still open. Closed at this point, it used to stop, and left
+      // the parent a contribution whose photo or video was never sent: "File unavailable".
+      if(state.user?.id!==userId)return;
       if(file){const upload=await sb.storage.from('story-contributions').upload(row.storage_path,file,{contentType:file.type,upsert:false});if(upload.error){await sb.from('story_contributions').delete().eq('id',id);throw upload.error;}}
-      if(!current())return;bg.remove();toast('Submitted for parent approval');openStoryCollaboration();
-    }catch(e){console.error(e);if(current())err.textContent=e.message||'Could not submit. Try again.';}finally{button.disabled=false;}
+      const left=!current();bg.remove();toast('Submitted for parent approval');if(!left)openStoryCollaboration();
+    }catch(e){console.error(e);if(state.user?.id===userId)err.textContent=e.message||'Could not submit. Try again.';}finally{button.disabled=false;}
   };
 }
 function validateReelClips(clips){
@@ -153,7 +163,7 @@ async function sampleStoryFrames(url){
 }
 function openStoryAnalysis(media){
   const videos=media.filter(m=>m.kind==='video'&&!m.storyBucket),{bg,card}=storyPanel('AI coaching review');
-  card.innerHTML='<h3>AI coaching review</h3><p>OpenAI receives up to 12 still frames, approximate timestamps, the jersey/team description and your question. No audio or full video is sent. Provider retention rules apply; turning off response storage does not guarantee zero retention.</p><p>This produces a draft for a coach to review. It cannot establish exact speed, yardage, biomechanics or injury risk from game footage.</p><label for="reviewClip">Family video</label><select id="reviewClip">'+videos.map(m=>`<option value="${esc(m.id)}">${esc(m.caption||'Untitled video')}</option>`).join('')+'</select><label for="reviewSubject">Which athlete? Jersey number and team color</label><input id="reviewSubject" maxlength="300" placeholder="Number 12, blue jersey, carrying the ball"><label for="reviewQuestion">Coaching question</label><textarea id="reviewQuestion" maxlength="600" placeholder="What is visible about ball security and cutting decisions?"></textarea><label><input type="checkbox" id="reviewConsent"> I approve sending these sampled frames and descriptions to OpenAI for this review.</label><button class="btn amber" id="reviewGo" '+(videos.length?'':'disabled')+'>Analyze selected clip</button><p id="reviewStatus" role="status"></p><div id="reviewResult"></div>';
+  card.innerHTML='<h3>AI coaching review</h3><p>OpenAI receives up to 12 still frames, approximate timestamps, the jersey/team description and your question. No audio or full video is sent. Provider retention rules apply; turning off response storage does not guarantee zero retention.</p><p>This produces a draft for a coach to review. It cannot establish exact speed, yardage, biomechanics or injury risk from game footage.</p><label for="reviewClip">Family video</label><select id="reviewClip">'+videos.map(m=>`<option value="${esc(m.id)}">${esc(m.caption||'Untitled video')}</option>`).join('')+'</select><label for="reviewSubject">Which athlete? Jersey number and team color</label><input id="reviewSubject" maxlength="300" placeholder="Number 12, blue jersey"><label for="reviewQuestion">Coaching question</label><textarea id="reviewQuestion" maxlength="600" placeholder="What is visible about ball security and cutting decisions?"></textarea><label><input type="checkbox" id="reviewConsent"> I approve sending these sampled frames and descriptions to OpenAI for this review.</label><button class="btn amber" id="reviewGo" '+(videos.length?'':'disabled')+'>Analyze selected clip</button><p id="reviewStatus" role="status"></p><div id="reviewResult"></div>';
   storyDismiss(bg,card);
   card.querySelector('#reviewGo').onclick=async()=>{
     const button=card.querySelector('#reviewGo'),status=card.querySelector('#reviewStatus');if(!card.querySelector('#reviewConsent').checked){status.textContent='Review the processing disclosure and opt in first.';return;}

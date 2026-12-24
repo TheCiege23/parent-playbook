@@ -8,7 +8,11 @@
 //     user is in Bergenfield, NJ; revisit before anyone outside US Eastern signs up);
 //   - a failed cap check fails OPEN, so bookkeeping trouble never silently mutes a family;
 //   - a 404 or 410 from the push service means the browser threw the subscription away, so it is deleted;
-//     anything else is reported, because a total delivery failure must not look like "nobody subscribed".
+//     anything else is reported, because a total delivery failure must not look like "nobody subscribed";
+//   - one send gets ten seconds (sendPush in native-push.mjs). The loop is one subscription at a time and an
+//     endpoint is a URL the subscriber's browser supplied, so a host that never answers would otherwise keep every
+//     parent after it from being told. A send that runs out of time is reported like any other failure, the row is
+//     kept, and the loop moves on.
 
 import { sendPush } from './native-push.mjs';
 
@@ -107,9 +111,10 @@ export async function optedOut(db, guardianIds, column) {
  * Deliver one message per subscription.
  *   message(userId) -> [title, body] | null   null skips that subscription
  *   skip(userId)    -> 'capped' | 'opted_out' | 'yielded' | null
+ *   timeoutMs       how long one send may take; left out, sendPush's ten seconds apply
  * Sends are logged to notification_log after they succeed; a failed log write never blocks a send.
  */
-export async function deliver({ db, push, native = null, subscriptions, message, skip = () => null, dry, url, kind, vapid }) {
+export async function deliver({ db, push, native = null, subscriptions, message, skip = () => null, dry, url, kind, vapid, timeoutMs }) {
   const tally = { sent: 0, skipped: 0, reaped: 0, cappedOut: 0, yielded: 0, failures: [], preview: [] };
   if (!dry) push.setVapidDetails(vapid.subject || 'mailto:support@playbookbp.com', vapid.publicKey, vapid.privateKey);
   for (const subscription of subscriptions) {
@@ -122,7 +127,7 @@ export async function deliver({ db, push, native = null, subscriptions, message,
     const [title, body] = msg;
     if (dry) { tally.preview.push({ title, body }); tally.sent++; continue; }
     try {
-      await sendPush({ push, native }, subscription, { title, body, url });
+      await sendPush({ push, native }, subscription, { title, body, url }, { timeoutMs });
       tally.sent++;
       await db.from('notification_log').insert({ guardian_id: subscription.user_id, kind });
     } catch (error) {

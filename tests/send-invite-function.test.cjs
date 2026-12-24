@@ -21,15 +21,31 @@ const post = (body, auth = 'Bearer user-token') => new Request('https://project.
   method: 'POST', headers: { 'Content-Type': 'application/json', ...(auth ? { Authorization: auth } : {}) }, body: JSON.stringify(body),
 });
 
+// Every send is now counted in access_log before it goes out, by created_at and by keys inside detail, and a send is
+// refused when a count cannot see the row just written (tests/audit-edge-hardening.test.cjs has the limits). The
+// shared fake neither stamps created_at nor looks inside detail, so a row is stored here with both spelled out as
+// plain columns, which is all its filters compare.
+function withSendLog(db, clock = () => NOW) {
+  const from = db.from.bind(db);
+  db.from = table => {
+    const query = from(table);
+    if (table !== 'access_log') return query;
+    const insert = query.insert;
+    query.insert = row => insert({ created_at: clock().toISOString(), ...row,
+      ...Object.fromEntries(Object.entries(row.detail || {}).map(([key, value]) => ['detail->>' + key, value])) });
+    return query;
+  };
+  return db;
+}
 function service(invite = {}, extra = {}) {
-  return fakeSupabase({
+  return withSendLog(fakeSupabase({
     athlete_invites: [{ id: 'i1', athlete_id: 'a1', role: 'family_view', scope: 'athlete', token: 'tok en/1', invited_email: 'grandma@example.invalid', created_by: 'p1', expires_at: '2026-09-20T12:00:00Z', accepted_at: null, revoked_at: null, ...invite }],
     athletes: [{ id: 'a1', first_name: 'Sam', birthdate: '2016-01-01', family_id: 'f1' }, { id: 'a2', first_name: 'Ava', birthdate: '2018-01-01', family_id: 'f1' }],
     guardians: [{ id: 'p1', display_name: 'Jordan Parent' }],
     athlete_sports: [{ athlete_id: 'a1', sport_key: 'football', is_primary: true }],
     sports: [{ key: 'football', name: 'Football' }],
     ...extra,
-  });
+  }));
 }
 const owner = callerWithTables(PARENT, { athlete_access: [{ athlete_id: 'a1', guardian_id: 'p1', role: 'owner', revoked_at: null }] });
 
@@ -124,11 +140,20 @@ test('an invite that is gone, used, revoked or has no address is not sent, and d
 
 test('without an email key, a failed send or a wrong template, the caller is told and nothing looks delivered', async () => {
   const unconfigured = recordingFetch();
-  const noKey = (await load()).createSendInviteHandler({ callerClient: owner, db: service(), fetch: unconfigured.fetch, env: {}, now: () => NOW });
+  const logged = [];
+  const noKey = (await load()).createSendInviteHandler({ callerClient: owner, db: service(), fetch: unconfigured.fetch, env: {}, now: () => NOW,
+    log: (...args) => logged.push(args.join(' ')) });
   const res = await noKey(post({ invite_id: 'i1' }));
   assert.equal(res.status, 503);
-  assert.equal((await res.json()).error, 'email_not_configured');
+  const refusal = await res.json();
+  assert.equal(refusal.error, 'email_not_configured');
   assert.equal(unconfigured.calls.length, 0);
+  // The parent on the invite sheet is shown this message. Which secret is missing is for whoever runs the project:
+  // it is in the function log and not in the reply.
+  assert.equal(refusal.message, 'Email is not set up yet: email_not_configured. The link itself still works. Copy it instead.');
+  assert.doesNotMatch(JSON.stringify(refusal), /RESEND|API_KEY|secret/i);
+  assert.equal(logged.length, 1);
+  assert.match(logged[0], /^send-invite: not configured\. Missing RESEND_API_KEY\./);
 
   const rejected = recordingFetch({ resendStatus: 422 });
   const failed = await (await handlerWith({ callerClient: owner, db: service(), fetch: rejected.fetch }))(post({ invite_id: 'i1' }));

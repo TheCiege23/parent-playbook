@@ -81,7 +81,7 @@
 (function(){try{
   var m=(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches)||!!(window.Capacitor&&window.Capacitor.isNativePlatform&&window.Capacitor.isNativePlatform());
   var h=location.hash||'',s=location.search||'';
-  var link=/^#(app|week|growth|scan|insights|journey|profile|account|activity|adult)$/.test(h)||h.indexOf('type=recovery')!==-1||h.indexOf('access_token=')!==-1||s.indexOf('token_hash=')!==-1||s.indexOf('invite=')!==-1||s.indexOf('source=pwa')!==-1;
+  var link=/^#(app|week|growth|scan|insights|journey|profile|account|activity|adult)$/.test(h)||h.indexOf('type=recovery')!==-1||h.indexOf('access_token=')!==-1||s.indexOf('token_hash=')!==-1||s.indexOf('invite=')!==-1||s.indexOf('source=pwa')!==-1||s.indexOf('paid=')!==-1||s.indexOf('paycancel=')!==-1||s.indexOf('stripe=')!==-1||s.indexOf('login=1')!==-1;
   var sess=false;
   for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);
     if(k&&k.indexOf('sb-')===0&&k.indexOf('-auth-token')!==-1&&localStorage.getItem(k)){sess=true;break;}}
@@ -99,15 +99,20 @@
 
   <header class="lp-head">
     <div class="in">
+      <button type="button" class="lp-menu" id="lpMenuBtn" aria-expanded="false" aria-controls="lpNav" aria-label="Menu">
+        <svg class="bars" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <svg class="x" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
       <div class="lp-mark" aria-hidden="true">P</div>
       <span class="lp-word">Parent Playbook</span>
-      <nav class="lp-nav" aria-label="Sections">
+      <nav class="lp-nav" id="lpNav" aria-label="Sections">
         <a href="#how" data-scroll="#how">How it works</a>
         <a href="#inside-week" data-scroll="#inside-week">Inside a week</a>
         <a href="#progress" data-scroll="#progress">Track progress</a>
         <a href="#invite" data-scroll="#invite">Family access</a>
         <a href="#coaches" data-scroll="#coaches">For coaches</a>
         <a href="#faq" data-scroll="#faq">FAQ</a>
+        <a class="lp-nav-signin" href="#app" data-login>Sign in</a>
       </nav>
       <a class="lp-signin" href="#app" data-login>Sign in</a>
       <a class="lp-cta" href="#app" data-start>Start free</a>
@@ -134,7 +139,7 @@
             <div><b>Ages 3–19</b><span>age-banded plans</span></div>
             <div><b>Rest-first</b><span>built into every week</span></div>
             <div><b>$0</b><span>to start, no card</span></div>
-            <a href="#progress" data-scroll="#progress"><b>On-device</b><span>body scan, no cloud →</span></a>
+            <a href="#progress" data-scroll="#progress"><b>On-device</b><span>scan photos stay on your phone →</span></a>
           </div>
         </div>
 
@@ -161,7 +166,7 @@
             <div class="mk-day">
               <div class="d">Tue</div>
               <div class="bd"><b>Team practice</b><span>Recovery snack after</span></div>
-              <span class="mk-t rest">Rest</span>
+              <span class="mk-t team">Practice</span>
             </div>
             <div class="mk-day game">
               <div class="d">Sat</div>
@@ -197,19 +202,19 @@
         <div class="lp-cards">
           <div class="lp-card" data-reveal>
             <span class="num" aria-hidden="true">01</span>
-            <div class="blk" style="background:#0E3B31"></div>
+            <div class="blk" style="background:#0E3B31"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 12a4 4 0 100-8 4 4 0 000 8zM4 20a8 8 0 0116 0"/></svg></div>
             <h3>Tell us about your kid</h3>
             <p>Age, sport, position, and what you're both working on. A few quick questions, then a preview of the week.</p>
           </div>
           <div class="lp-card" data-reveal>
             <span class="num" aria-hidden="true">02</span>
-            <div class="blk" style="background:#17936F"></div>
+            <div class="blk" style="background:#17936F"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6h14a1 1 0 011 1v12a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1zM4 10.5h16M8 3.5v4M16 3.5v4"/></svg></div>
             <h3>Get the week</h3>
             <p>Seven days, already balanced: skill work, real rest, game day, and what to do when practice gets moved.</p>
           </div>
           <div class="lp-card" data-reveal>
             <span class="num" aria-hidden="true">03</span>
-            <div class="blk" style="background:#C0603F"></div>
+            <div class="blk" style="background:#C0603F"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5v14h16M7.5 15l3.5-4 3 3 5-6"/></svg></div>
             <h3>Log it, watch it stack</h3>
             <p>Games, milestones, photos, growth — a private journey only your family can see.</p>
           </div>
@@ -402,19 +407,19 @@
         <div class="lp-cards">
           <div class="lp-card" data-reveal>
             <span class="num" aria-hidden="true">01</span>
-            <div class="blk" style="background:#0E3B31"></div>
+            <div class="blk" style="background:#0E3B31"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6a1 1 0 011 1v1.5H8V5a1 1 0 011-1zM8 5.5H6a1 1 0 00-1 1V19a1 1 0 001 1h12a1 1 0 001-1V6.5a1 1 0 00-1-1h-2M9 12h6M9 16h4"/></svg></div>
             <h3>A plan for today</h3>
             <p>Forty-five or sixty minutes, with the skills rotating from practice to practice. Pick a focus when the team needs one.</p>
           </div>
           <div class="lp-card" data-reveal>
             <span class="num" aria-hidden="true">02</span>
-            <div class="blk" style="background:#17936F"></div>
+            <div class="blk" style="background:#17936F"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7zM2.5 20a6.5 6.5 0 0113 0M16 4.2a3.5 3.5 0 010 6.6M18 14.3a6.5 6.5 0 013.5 5.7"/></svg></div>
             <h3>Drills written for a group</h3>
             <p>Dribbling, passing, shooting and defense for ages 5 to 8. Each one tells you what to say and the mistake you'll see most.</p>
           </div>
           <div class="lp-card" data-reveal>
             <span class="num" aria-hidden="true">03</span>
-            <div class="blk" style="background:#C0603F"></div>
+            <div class="blk" style="background:#C0603F"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
             <h3>Built for who showed up</h3>
             <p>Enter how many kids came and how many balls you have. Every drill tells you how to split the group, and nobody sits out.</p>
           </div>
@@ -513,7 +518,7 @@
                 <span>12 min · driveway</span>
                 <div class="md">Mark done</div>
               </div>
-              <div class="mk-day"><div class="d">Tue</div><div class="bd"><b>Team practice</b><span>6:00–7:30pm</span></div><span class="mk-t rest">Rest</span></div>
+              <div class="mk-day"><div class="d">Tue</div><div class="bd"><b>Team practice</b><span>6:00–7:30pm</span></div><span class="mk-t team">Practice</span></div>
               <div class="mk-day"><div class="d">Wed</div><div class="bd"><b>Bodyweight strength</b><span>10 min · living room</span></div><span class="mk-t train">Train</span></div>
               <div class="mk-day game"><div class="d">Sat</div><div class="bd"><b>Game day</b><span>Drive-home script ready</span></div><span class="mk-t game">Game</span></div>
             </div></div>
@@ -589,7 +594,7 @@
           <b>Brown Pig LLC</b>
           <p>Building apps that solve real problems.</p>
         </div>
-        <div class="rt">© 2026 Brown Pig LLC. Made by a family, for families.</div>
+        <div class="rt">© <span id="lpYear">2026</span> Brown Pig LLC. Made by a family, for families.</div>
       </div>
     </div>
   </footer>
@@ -609,7 +614,7 @@
   </div>
 </div>
 <div class="wrap" id="root" hidden>
-  <div class="center-screen"><div class="spinner" style="border-top-color:var(--green);border-color:var(--line)"></div><div>Loading…</div></div>
+  <div class="center-screen"><div class="spinner"></div><div>Loading…</div></div>
 </div>
 
 <!-- Error monitoring. monitoring.js MUST come first: it defines window.sentryOnLoad,
@@ -632,7 +637,11 @@
   "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
 }}
 </script>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
+<!-- One exact version, with its hash. "@2" meant "whatever the newest 2.x is today": a bad release, or a tampered
+     copy on the CDN, would have run on a signed-in parent's page the moment it was published. To move to a newer
+     version change the number and the hash together (the hash is sha384 of that exact file), and keep
+     tools/native/build-www.mjs matching this line. -->
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.121.0/dist/umd/supabase.js" integrity="sha384-8iyj9fdzaHyaEbnrpV+/XO7DfQDpyCLUCXjvf8ZUSCdo2V6Tl2aFEkgp+PKsaN+p" crossorigin="anonymous"></script>
 <script src="/js/core.js"></script>
 <script src="/js/offline.js"></script>
 <script src="/js/background.js"></script>

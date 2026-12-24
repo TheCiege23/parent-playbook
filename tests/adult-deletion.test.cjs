@@ -73,6 +73,7 @@ async function harness(search = '') {
   vm.runInContext(read('js/adult-health-record.js'), ctx);
   vm.runInContext(read('js/adult-composition.js'), ctx);
   vm.runInContext(read('js/adult-deletion.js'), ctx);
+  vm.runInContext(extract(read('js/shell.js'), 'function showSaved(tab, left){'), ctx);
   // The composition store is an ES module the browser imports from /js; here it is the same file, over the same client.
   const { createExternalCompositionStore } = await import(pathToFileURL(path.join(base, 'js/composition-import-supabase.mjs')).href);
   ctx.adultCompositionStore = async () => ({ store: createExternalCompositionStore(ctx.sb, { scope: 'adult_reference', subjectReference: 'self' }) });
@@ -245,7 +246,7 @@ test('Readings you typed in: each Delete asks first, deletes that reading, reads
   await seed(ctx, me);
   await ctx.openAdultTypedReadings();
   const { card } = sheets.last();
-  assert.match(card.html, /^<div class="grab"><\/div><h3 id="sheetTitle1">Readings you typed in<\/h3>/, 'the dialog keeps its name');
+  assert.match(card.html, /^<h3 id="sheetTitle1">Readings you typed in<\/h3>/, 'the dialog keeps its name');
   assert.equal(json([...card.html.matchAll(/data-adult-reading-delete="([^"]+)"/g)].map(m => m[1])), json(['typed-a-me', 'typed-b-me']));
   assert.match(card.html, /Readings from an import are removed with their import, in Your imports\./);
   assert.match(card.html, /aria-label="Delete Weight, 180\.4 lb, 2026-09-13"/);

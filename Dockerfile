@@ -22,7 +22,7 @@ COPY index.html 404.html app-return.html privacy.html terms.html datadeletion.ht
 COPY tools/sdk-demo.html ./company-sdk-demo.html
 
 # Root assets and PWA plumbing
-COPY icon.svg og.png manifest.webmanifest sw.js sitemap.xml llms.txt ./
+COPY icon.svg og.png manifest.webmanifest sw.js sitemap.xml llms.txt robots.txt ./
 
 # The PUBLIC half of the package signing key. A buyer verifying a signed SDK archive needs
 # this from a route the archive cannot influence, and the repository is private — so the

@@ -88,18 +88,18 @@ test('the reveal binds the boxes, and Save saves when signed in and moves on to 
 });
 
 function finishWith({ ob, screen, rpcError = null }) {
-  const calls = { rpc: [], toasts: [], reopened: 0, rendered: [], updates: [] };
+  const calls = { rpc: [], toasts: [], reopened: 0, rendered: [], updates: [], cleared: 0, forgotten: 0 };
   const state = { user: { id: 'u' }, athletes: [], active: null };
   let onScreen = screen;
   const finishOnboarding = build('async function finishOnboarding(){', 'finishOnboarding', {
     $: sel => (onScreen ? onScreen[sel] || null : null), CONSENTS, ob, state, console: { error() {} },
-    toast: m => calls.toasts.push(m), reportError: () => {}, todayISO: () => '2026-09-15', clearTeamCode: () => {}, obClearStash: () => {},
+    toast: m => calls.toasts.push(m), reportError: () => {}, todayISO: () => '2026-09-15', clearTeamCode: () => {}, obClearMyStash: () => { calls.cleared++; },
     obReopenReveal: () => { calls.reopened++; onScreen = { '#oberr': { textContent: '' }, '#n': { textContent: 'Save', innerHTML: '', disabled: false } }; },
     sb: {
       rpc: async (name, args) => { calls.rpc.push([name, args]); return rpcError ? { data: null, error: rpcError } : { data: 'athlete-1', error: null }; },
       from: table => ({ update: extra => ({ eq: async () => { calls.updates.push([table, extra]); return { error: null }; } }), insert: async () => ({ error: null }) }),
     },
-    loadAthletes: async () => { state.athletes = [{ id: 'athlete-1', first_name: 'Kid' }]; },
+    loadAthletes: async () => { state.athletes = [{ id: 'athlete-1', first_name: 'Kid' }]; }, obReset: () => { calls.forgotten++; },
     renderApp: tab => calls.rendered.push(tab), nudgeGrowthScan: () => {},
   });
   return { calls, state, finishOnboarding, screenNow: () => onScreen };
@@ -124,6 +124,8 @@ test('with the required boxes ticked, a sibling joins the household with exactly
     goals: [{ type: 'skill', key: 'hands', label: 'More reliable hands' }] });
   const r = finishWith({ ob, screen });
   await r.finishOnboarding();
+  assert.equal(r.calls.cleared, 1, 'the profile held for this account has served its purpose');
+  assert.equal(r.calls.forgotten, 1, 'and so have the answers, which are not for whoever comes next');
   assert.equal(r.calls.rpc.length, 1);
   const [name, args] = r.calls.rpc[0];
   assert.equal(name, 'create_athlete_onboarding');

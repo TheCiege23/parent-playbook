@@ -310,7 +310,7 @@ Same root cause produces three more visible defects for returning users:
 
 **Collected.** The intake step takes optional height and weight (`onboarding.js` `obChild`), and `finishOnboarding` seeds them as `measurements` rows on the existing table — no new schema, and they land straight in the Growth chart.
 
-**Height changes the plan.** `growthSignal()` (`program.js`) reads the height history and flags a growth spurt: annualised gain ≥ 3"/yr, measured across readings ≥ 60 days apart, ignoring anything older than 180 days. Typical pre-spurt growth runs ~2–2.4"/yr, so the threshold sits above ordinary growth. When it fires:
+**Height changes the plan.** `growthSignal()` (`program.js`) reads the height history and flags a growth spurt: annualised gain ≥ 3"/yr, measured across readings ≥ 122 days apart (60 until December 2026, which mostly measured rounding), ignoring anything older than 180 days. Typical pre-spurt growth runs ~2–2.4"/yr, so the threshold sits above ordinary growth. When it fires:
 
 - the week gets **one fewer home session** — in the budgeted path via `LOAD_BUDGET − 1`, and in the two fixed templates by converting the last home session to recovery. **Practice and game days are never touched**; tempering can only remove work the app itself added.
 - the Week screen explains why in a parent's language: bone outpacing tendon, sore knees and heels, coordination temporarily going backwards, and *see a doctor if pain lasts more than a couple of weeks or there's limping or swelling*.

@@ -2,8 +2,9 @@
 // return address, so they are pinned here: only an owner or co-parent can trigger it, the number comes only from
 // the invite row, a six-digit code is required, is the only free text accepted and must be the one issued for the
 // invite, a blank display name never reads as "A invited you", a missing sender configuration
-// names exactly what is missing, and a failed send is reported and not marked as sent. The logic now lives in
-// handler.mjs; these tests use an in-memory Supabase and a recording fetch.
+// is refused in plain words with what is missing named in the function's log, and a failed send is reported and not
+// marked as sent. The logic now lives in handler.mjs; these tests use an in-memory Supabase and a recording fetch.
+// The send limits, the US and Canada rule and the name rules are in tests/audit-edge-hardening.test.cjs.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
@@ -22,12 +23,27 @@ const post = (body, auth = 'Bearer user-token') => new Request('https://project.
 });
 // issue_invite_code() stores sha256(code || ':' || token) as hex; the invite row here holds the hash of `code`.
 const hashOf = (code, token) => crypto.createHash('sha256').update(code + ':' + token).digest('hex');
-const service = (invite = {}, code = '123456', displayName = 'Jordan Parent') => fakeSupabase({
+// Every send is now counted in access_log before it goes out, by created_at and by keys inside detail, and a send is
+// refused when a count cannot see the row just written. The shared fake neither stamps created_at nor looks inside
+// detail, so a row is stored here with both spelled out as plain columns, which is all its filters compare.
+function withSendLog(db, clock = () => new Date()) {
+  const from = db.from.bind(db);
+  db.from = table => {
+    const query = from(table);
+    if (table !== 'access_log') return query;
+    const insert = query.insert;
+    query.insert = row => insert({ created_at: clock().toISOString(), ...row,
+      ...Object.fromEntries(Object.entries(row.detail || {}).map(([key, value]) => ['detail->>' + key, value])) });
+    return query;
+  };
+  return db;
+}
+const service = (invite = {}, code = '123456', displayName = 'Jordan Parent') => withSendLog(fakeSupabase({
   athlete_invites: [{ id: 'i1', athlete_id: 'a1', role: 'family_view', scope: 'athlete', token: 'tok1', invited_phone: '+15551234567', created_by: 'p1', expires_at: '2026-09-20T12:00:00Z', accepted_at: null, revoked_at: null,
     code_hash: code === null ? null : hashOf(code, invite.token ?? 'tok1'), ...invite }],
   athletes: [{ id: 'a1', first_name: 'Sam', family_id: 'f1' }],
   guardians: [{ id: 'p1', display_name: displayName }],
-});
+}));
 const owner = callerWithTables(PARENT, { athlete_access: [{ athlete_id: 'a1', guardian_id: 'p1', role: 'owner', revoked_at: null }] });
 function recordingFetch(status = 201) {
   const calls = [];
@@ -128,21 +144,30 @@ test('only an owner or co-parent can send, and a used, revoked or numberless inv
   }
 });
 
-test('a missing sender configuration names exactly what is missing and sends nothing', async () => {
+test('a missing sender configuration is refused in plain words, names what is missing only in the log, and sends nothing', async () => {
+  // Until 2026-12-23 the response listed the missing secrets by name. They are for whoever runs the project, so
+  // they are now written to the function's log and the caller gets one fixed sentence.
   const net = recordingFetch();
-  const res = await (await handlerWith({ callerClient: owner, db: service(), fetch: net.fetch, env: { TWILIO_ACCOUNT_SID: 'AC_synthetic' } }))(post({ invite_id: 'i1', code: '123456' }));
+  const logged = [];
+  const res = await (await handlerWith({ callerClient: owner, db: service(), fetch: net.fetch, env: { TWILIO_ACCOUNT_SID: 'AC_synthetic' }, log: (...args) => logged.push(args.join(' ')) }))(post({ invite_id: 'i1', code: '123456' }));
   assert.equal(res.status, 503);
-  const body = await res.json();
-  assert.deepEqual(body.missing, ['TWILIO_AUTH_TOKEN (or TWILIO_API_KEY + TWILIO_API_SECRET)', 'TWILIO_PHONE_NUMBER (or TWILIO_MESSAGING_SERVICE_SID)']);
+  assert.deepEqual(await res.json(), { error: 'sms_not_configured', message: 'Texting is not set up yet: sms_not_configured.' });
+  assert.equal(logged.length, 1);
+  assert.ok(logged[0].includes('Missing TWILIO_AUTH_TOKEN (or TWILIO_API_KEY + TWILIO_API_SECRET), TWILIO_PHONE_NUMBER (or TWILIO_MESSAGING_SERVICE_SID).'), logged[0]);
+  assert.ok(!logged[0].includes('TWILIO_ACCOUNT_SID'), 'a secret that is set is not reported as missing');
   assert.equal(net.calls.length, 0);
 });
 
 test('a rejected text is reported and not marked as sent, and database errors are not echoed', async () => {
   const net = recordingFetch(400);
   const db = service();
-  const res = await (await handlerWith({ callerClient: owner, db, fetch: net.fetch }))(post({ invite_id: 'i1', code: '123456' }));
+  const logged = [];
+  const res = await (await handlerWith({ callerClient: owner, db, fetch: net.fetch, log: (...args) => logged.push(args) }))(post({ invite_id: 'i1', code: '123456' }));
   assert.equal(res.status, 502);
-  assert.equal((await res.json()).error, 'send_failed');
+  const body = await res.json();
+  assert.equal(body.error, 'send_failed');
+  assert.ok(!JSON.stringify(body).includes('not a valid mobile number'), 'the gateway\'s own words are not echoed either');
+  assert.ok(JSON.stringify(logged).includes('The To number is not a valid mobile number'), 'they are in the function\'s log');
   assert.equal(db.tables.athlete_invites[0].sent_via, undefined);
 
   const broken = fakeSupabase({}, { errors: { 'select:athlete_invites': { code: '08006', message: 'connection to 10.0.0.5 failed' } } });

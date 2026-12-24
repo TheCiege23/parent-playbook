@@ -10,22 +10,37 @@ const ed = { first:'', nick:'', bd:'', hand:'', sport:'', origSport:'', position
 
 async function openEditAthlete(){
   document.body.classList.remove('auth'); setAppBg();
-  root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading" style="border-top-color:var(--green);border-color:var(--line)"></div><div>Loading…</div></div>`;
-  try{ await loadRef(); }catch(err){ console.error(err); return bootError(); }
-  const a=state.active;
-  let rows=[];
+  root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading"></div><div>Loading…</div></div>`;
+  // The spinner is this call's mark, as in openMyOrg (js/org.js). Going Back while the form loaded drew the Profile
+  // and then the form over it, and one failed read replaced the whole app with the "can't reach us" screen.
+  const a=state.active, spin=root.firstElementChild, here=()=>root.firstElementChild===spin;
+  const failed=err=>{ console.error(err); if(here()) adminError(openEditAthlete,'Edit '+a.first_name,'profile'); };
+  try{ await loadRef(); }catch(err){ return failed(err); }
+  if(!here()) return;
+  let rows=[], fresh=null;
   try{
-    const { data, error }=await sb.from('athlete_sports').select('*').eq('athlete_id',a.id).order('created_at');
-    if(error) throw error; rows=data||[];
-  }catch(err){ console.error(err); return bootError(); }
+    // The form reads its own fields from the athlete's row. It used to fill them from state.active, which comes
+    // from the athlete list and does not carry sex at birth: the form opened with that blank, and Save wrote
+    // the blank over the stored value. Fixing a typo in a name cleared the input Growth uses for height
+    // percentiles and the adult-height estimate.
+    const [sp, at]=await Promise.all([
+      sb.from('athlete_sports').select('*').eq('athlete_id',a.id).order('created_at'),
+      sb.from('athletes').select('first_name,nickname,birthdate,dominant_hand,sex_at_birth').eq('id',a.id).maybeSingle(),
+    ]);
+    if(sp.error) throw sp.error;
+    if(at.error) throw at.error;
+    if(!at.data) throw new Error('athlete row could not be read for editing');
+    rows=sp.data||[]; fresh=at.data;
+  }catch(err){ return failed(err); }
+  if(!here()) return;
   const primary=rows.find(s=>s.is_primary)||rows[0]||null;
   const sportKey=primary?(primary.sport_key||''):'';
   Object.assign(ed,{
-    first:a.first_name||'',
-    nick:a.nickname||'',
-    bd:(a.birthdate||'').slice(0,10),
-    hand:a.dominant_hand||'',
-    sex:a.sex_at_birth||'',
+    first:fresh.first_name||'',
+    nick:fresh.nickname||'',
+    bd:(fresh.birthdate||'').slice(0,10),
+    hand:fresh.dominant_hand||'',
+    sex:fresh.sex_at_birth||'',
     sport:sportKey,
     origSport:sportKey,
     positions:primary?[...(primary.positions||[])]:[],
@@ -55,7 +70,7 @@ function edRender(){
   const sportChanged=ed.sport&&ed.origSport&&ed.sport!==ed.origSport;
   root.innerHTML = H`<div class="app-pad" style="padding-top:22px">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-      <button class="pill" id="edBack">‹ Profile</button>
+      <button class="pill" id="edBack" data-back="1">‹ Profile</button>
       <span class="pill">Editing</span>
     </div>
     <h1 style="font-size:22px;margin:0 0 2px">Edit ${esc(a.first_name)}</h1>
@@ -75,7 +90,7 @@ function edRender(){
         height percentiles and the adult-height estimate are different for boys and girls. Nothing else reads it.</p></div>
 
     <div class="field"><label>Dominant hand (optional)</label>
-      <div class="chipgrid" id="edHand">
+      <div class="chipgrid" id="edHand" style="grid-template-columns:repeat(3,1fr)">
         ${['left','right','both'].map(h=>`<div class="chip ${ed.hand===h?'on':''}" role="button" aria-pressed="${ed.hand===h}" tabindex="0" data-h="${h}">${h[0].toUpperCase()+h.slice(1)}</div>`).join('')}
       </div></div>
 
@@ -89,7 +104,7 @@ function edRender(){
     ${ed.sport?H`
       <div class="field"><label>Position(s)</label>
         ${posChips(ed.sport, ed.positions, 'edPos')}
-        <p style="font-size:11.5px;color:var(--muted);margin:6px 2px 0">Tap all that apply — the weekly drills follow these.</p>
+        <p style="font-size:11.5px;color:var(--muted);margin:6px 2px 0">Tap all that apply — the weekly drills follow these. Leave it blank if there isn't one yet.</p>
       </div>
       <div class="field"><label for="edCutoff">League age cut-off (optional)</label>
         <input id="edCutoff" placeholder="MM-DD — e.g. 08-01" value="${esc(ed.cutoff||'')}"/>
@@ -97,7 +112,7 @@ function edRender(){
           it's on the registration form. Lets Growth show how ${esc(ed.first||'your athlete')} sits against the
           oldest kids in the same band. Left blank, we don't guess.</p></div>
 
-      <div class="field"><label for="edLevel">Level</label>
+      <div class="field"><label for="edLevel">Level (optional)</label>
         <select id="edLevel"><option value="">Select level…</option>
           ${levels.map(l=>`<option ${ed.level===l?'selected':''}>${esc(l)}</option>`).join('')}
         </select></div>`:''}
@@ -106,7 +121,7 @@ function edRender(){
     <div class="row2" style="margin-top:8px">
       <button class="btn ghost" id="edCancel">Cancel</button><button class="btn" id="edSave">Save changes</button>
     </div>
-    <p class="muted-note">Need to remove this athlete entirely? That's on the Profile screen.</p>
+    <p class="muted-note">Need to remove this athlete entirely? That's under Profile → Account &amp; settings.</p>
   </div>`;
 
   $("#edBack").onclick=()=>renderApp('profile');
@@ -149,41 +164,46 @@ async function edSave(){
   if(!ed.bd){ errEl.textContent='Add a birthdate so plans fit their age.'; return; }
   const age=ageFrom(ed.bd);
   if(age===null||age<3||age>19){ errEl.textContent='Enter a realistic birthdate (ages 3–19).'; return; }
-  if(ed.sport){
-    if(!ed.positions.length){ errEl.textContent='Choose at least one position.'; return; }
-    if(!ed.level){ errEl.textContent='Select a level.'; return; }
-    if(ed.cutoff && !/^\d{2}-\d{2}$/.test(ed.cutoff)){
-      errEl.textContent='Cut-off should look like 08-01 (month-day).'; return; }
-  }
+  // Position and level are optional at setup (onboarding.js) and the plan copes with both unset. This form
+  // demanded them anyway, so a parent who had skipped them could not fix a name or a birthdate without
+  // inventing both.
+  if(ed.sport && ed.cutoff && !/^\d{2}-\d{2}$/.test(ed.cutoff)){
+    errEl.textContent='Cut-off should look like 08-01 (month-day).'; return; }
   const btn=$("#edSave"); const label=btn.textContent;
   btn.innerHTML='<span class="spinner" role="status" aria-label="Loading"></span>'; btn.disabled=true;
+  // As it was when Save was tapped. Every Edit form is filled in from the same `ed`, so with another child's form open by
+  // the time of the second write, that child's sport was saved again and this one's change was lost under "Saved ✓".
+  const f={ ...ed, positions:[...ed.positions] }, athlete=state.active;
   try{
     const { error:ae }=await sb.from('athletes').update({
-      first_name:first, nickname:(ed.nick||'').trim()||null,
-      birthdate:ed.bd, dominant_hand:ed.hand||null, sex_at_birth:ed.sex||null,
-    }).eq('id',state.active.id);
+      first_name:first, nickname:(f.nick||'').trim()||null,
+      birthdate:f.bd, dominant_hand:f.hand||null, sex_at_birth:f.sex||null,
+    }).eq('id',athlete.id);
     if(ae) throw ae;
 
-    if(ed.sportRowId){
+    if(f.sportRowId){
       const { error:se }=await sb.from('athlete_sports').update({
-        sport_key:ed.sport, positions:ed.positions, level:ed.level||null,
-        age_cutoff_md:ed.cutoff||null,
-      }).eq('id',ed.sportRowId);
+        sport_key:f.sport, positions:f.positions, level:f.level||null,
+        age_cutoff_md:f.cutoff||null,
+      }).eq('id',f.sportRowId);
       if(se) throw se;
     }
 
     // reload so every screen (and the plan) reflects the change immediately
     await loadAthletes();
     state.active = state.athletes.find(x=>x.id===state.active.id) || state.athletes[0];
-    state.activeSportKey = ed.sport || state.activeSportKey;
+    if(state.active && state.active.id===athlete.id) state.activeSportKey = f.sport || state.activeSportKey;
     toast('Saved ✓');
-    renderApp('profile');
+    // They may have gone back while it saved. The section they are in then shows the change, and nothing moves them.
+    // A page opened since, such as another child's Edit form, is left as it is.
+    if(btn.isConnected!==false) renderApp('profile'); else if($("#screen")) renderApp(state.shownTab,false,{stay:true});
   }catch(err){
     console.error(err);
+    if(btn.isConnected===false) toast('Those changes were not saved. Open Edit and try again.');
     // athlete_sports has UNIQUE(athlete_id, sport_key) — switching to a sport the
     // athlete already has would surface as a raw Postgres 23505 otherwise.
     errEl.textContent = (err.code==='23505' || /duplicate key/i.test(err.message||''))
-      ? `${esc(state.active.first_name)} already has that sport set up.`
+      ? `${esc(athlete.first_name)} already has that sport set up.`
       : 'Could not save. '+(err.message||'');
     btn.innerHTML=label; btn.disabled=false;
   }

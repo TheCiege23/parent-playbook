@@ -58,6 +58,22 @@
 	header {
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "strict-origin-when-cross-origin"
+		# The public only ever reaches this site over HTTPS, and a browser ignores this header on plain
+		# HTTP, so it cannot lock anyone out. No includeSubDomains and no preload: those are promises
+		# about every host under the domain, forever, and are a decision rather than a default.
+		Strict-Transport-Security "max-age=31536000"
+		# Nothing frames this site, so no other site may. A page that can be framed can be dressed up as
+		# somebody else's and have its buttons clicked for the visitor. Two headers because older
+		# browsers read the first and newer ones the second.
+		X-Frame-Options "SAMEORIGIN"
+		# The four directives nothing on the site depends on: no outside framing, no <base> rewriting
+		# where relative links go, no plugins, no form posting to another site. A full policy for
+		# scripts and connections is NOT here on purpose. The app still has inline handlers and loads
+		# from two CDNs, so that one has to be tested against every screen before it is switched on.
+		Content-Security-Policy "frame-ancestors 'self'; base-uri 'self'; object-src 'none'; form-action 'self'"
+		# Camera, microphone and Bluetooth are used (scans, equipment) and are left alone. These are the
+		# device features the app never asks for, switched off for it and for anything it embeds.
+		Permissions-Policy "geolocation=(), payment=(), usb=(), serial=(), midi=()"
 		-Server
 	}
 

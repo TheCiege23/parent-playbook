@@ -6,7 +6,6 @@
 // down into this route. Reachable, never in the way.
 function screenOrganizationAccount(){
   document.body.classList.remove('auth'); setAppBg();
-  if(location.hash!=='#account') history.replaceState(null,'',location.pathname+location.search+'#account');
   root.innerHTML=H`<div class="app-pad" style="padding-top:32px;max-width:640px;margin:0 auto">
     <div class="ob-head"><div class="k">Your account</div><h1>Coach &amp; organization tools</h1>
       <p>Manage a team, league, or club. Families choose when to share their athlete's stats with you.</p></div>
@@ -27,7 +26,7 @@ function screenOrganizationAccount(){
 async function screenAccount(){
   logUsageEvent('view_account');
   const a=state.active;
-  const [{data:fam},{data:adminRows},{data:prefRows},{data:membership}] = await Promise.all([
+  const [famRead,adminRead,prefRead,memberRead] = await Promise.all([
     sb.from('families').select('id,name').eq('id', a.family_id).limit(1),
     sb.from('app_admins').select('guardian_id').limit(1),   // RLS: a row comes back only if the viewer is an admin
     sb.from('notification_prefs').select('*').eq('guardian_id',state.user.id).limit(1),
@@ -36,7 +35,12 @@ async function screenAccount(){
   // Invites are the only growth mechanism left, and every one of them says who sent it.
   // With no display_name they all read "A parent wants you to follow…", which is a
   // worse email and a worse first impression than the product deserves.
-  const { data:me } = await sb.from('guardians').select('display_name,birthdate').eq('id',state.user.id).maybeSingle();
+  const meRead = await sb.from('guardians').select('display_name,birthdate').eq('id',state.user.id).maybeSingle();
+  // A failed read looks like an empty one. With no signal this screen said "Your name: Not set", and showed both
+  // reminders switched on whatever had been chosen. Only the admin rows may be missing.
+  for(const r of [famRead,prefRead,memberRead,meRead]) if(r.error) throw r.error;
+  if(adminRead.error) console.error(adminRead.error);
+  const fam=famRead.data, adminRows=adminRead.data, prefRows=prefRead.data, membership=memberRead.data, me=meRead.data;
   const myName=(me&&me.display_name||'').trim();
   const isAdmin=!!(adminRows&&adminRows.length);
   const canManageHousehold=!!(membership||[]).some(m=>m.role==='owner'||m.role==='co_parent');
@@ -57,14 +61,12 @@ async function screenAccount(){
 
       <div class="sec-title">Your household</div>
       <div class="card app-pad">
-        <div class="mrow"><span>Household</span>
-          <b style="display:flex;gap:8px;align-items:center">${esc(household?.name||'My Family')}
-            ${household?'<button class="btn sm ghost" id="renameFam">Rename</button>':''}</b></div>
-        <div class="mrow"><span>Your name</span>
-          <b style="display:flex;gap:8px;align-items:center">${myName?esc(myName):'<span style="font-weight:500;color:var(--muted)">Not set</span>'}
-            <button class="btn sm ghost" id="editName">${myName?'Change':'Add'}</button></b></div>
-        <div class="mrow"><span>Email</span><b style="font-weight:500;max-width:60%;text-align:right;word-break:break-all">${esc(state.user?.email||'—')}</b></div>
-        <div class="mrow"><span>Password</span><b><button class="btn sm ghost" id="changePw">Change</button></b></div>
+        <div class="mrow said"><span><small>Household</small><b>${esc(household?.name||'My Family')}</b></span>
+          ${household?'<button class="btn sm ghost" id="renameFam">Rename</button>':''}</div>
+        <div class="mrow said"><span><small>Your name</small>${myName?H`<b>${esc(myName)}</b>`:'<b style="font-weight:500;color:var(--muted)">Not set</b>'}</span>
+          <button class="btn sm ghost" id="editName" aria-label="${myName?'Change':'Add'} your name">${myName?'Change':'Add'}</button></div>
+        <div class="mrow said"><span><small>Email</small><b>${esc(state.user?.email||'—').replace('@','<wbr>@')}</b></span></div>
+        <div class="mrow said"><span>Password</span><button class="btn sm ghost" id="changePw" aria-label="Change password">Change</button></div>
         <div class="mrow"><span>Athletes</span><b>${state.athletes.length}</b></div>
       </div>
 
@@ -167,7 +169,7 @@ async function screenAccount(){
   bindPlaybookPath();
   // Deliberately plain text, not a button: on a shared family phone nobody should hit
   // log out by accident reaching for something else.
-  $("#acctLogout").onclick=async()=>{ await releasePushOnThisDevice(); await sb.auth.signOut(); state.user=null;state.athletes=[];state.active=null; renderAuth('login'); };
+  $("#acctLogout").onclick=logOutOfApp;
   { const r=$("#renameFam"); if(r&&household) r.onclick=()=>openRenameHousehold(household); }
   { const c=$("#changePw"); if(c) c.onclick=openChangePassword; }
   { const n=$("#editName"); if(n) n.onclick=()=>openEditMyName(myName); }
@@ -426,8 +428,13 @@ async function openExportEverything(){
       </div>
       <a class="btn" id="exDl" download="${esc(name)}" href="${url}" style="text-decoration:none">Download the file</a>
       <p class="muted-note" style="margin-top:12px">Photo and video links inside expire 6 hours after export.${errs.length?' Some sections could not be read and came back empty — contact support if that looks wrong.':''}</p>`;
+    // The file's address used to be thrown away 600ms after the first tap, while the button stayed on screen, so a
+    // second tap saved nothing. It now lasts as long as this sheet does and is released when the sheet closes.
+    { const close=bg.remove; bg.remove=()=>{ try{ URL.revokeObjectURL(url); }catch(e){} close.call(bg); }; }
+    // In the iOS and Android apps the tap opens the share sheet instead (js/native.js), which can be closed without
+    // keeping the file, so "Saved to your downloads" is said only in a browser.
     const dl=out.querySelector('#exDl');
-    if(dl) dl.addEventListener('click',()=>setTimeout(()=>{ toast('Saved to your downloads'); URL.revokeObjectURL(url); },600));
+    if(dl) dl.addEventListener('click',()=>{ if(!(typeof isNativeApp==='function'&&isNativeApp())) setTimeout(()=>toast('Saved to your downloads'),600); });
   }catch(err){
     console.error(err); reportError(err,'account:export');
     out.innerHTML='<p class="empty">Could not build the export. Check your connection and try again.</p>';

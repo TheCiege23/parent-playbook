@@ -76,6 +76,11 @@ const BUNDLE_MIGRATIONS = Object.freeze([
   'supabase/migrations/20260926181000_story_video_reviews.sql',
   'supabase/migrations/20260926190000_invite_attempts_persist.sql',
   'supabase/migrations/20261007120000_report_support_alert.sql',
+  'supabase/migrations/20261223180000_admin_review_queues.sql',
+  'supabase/migrations/20261223181000_one_report_per_message.sql',
+  'supabase/migrations/20261223182000_invites_change_only_by_revoking.sql',
+  'supabase/migrations/20261223183000_roster_athletes.sql',
+  'supabase/migrations/20261223184000_close_roster_whole_row_reads.sql',
 ]);
 
 // Tooling the acquirer needs to verify what they were handed, not just run it.

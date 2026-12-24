@@ -45,7 +45,7 @@ const ALLOWED = [
     'birthdate is a DATE column. It arrives as YYYY-MM-DD with no instant in it, so there is no timezone to get wrong.'],
   ['program.js', 'String(r.measured_on).slice(0,10)',
     'measured_on is a DATE column, same reason.'],
-  ['screen-edit.js', "(a.birthdate||'').slice(0,10)",
+  ['screen-edit.js', "(fresh.birthdate||'').slice(0,10)",
     'birthdate again, with a fallback for a profile that has none.'],
   ['admin-drills.js', 'String(d.reviewed_on).slice(0,10)',
     'reviewed_on is declared `date` in the drills migration, not timestamptz.'],
@@ -138,9 +138,9 @@ test('the six screens that were fixed render the local day', () => {
     ['screen-coach.js', /fmtDate\(localDay\(new Date\(u\.created_at\)\)\)/],
     ['screen-coach.js', /fmtDate\(localDay\(new Date\(r\.created_at\)\)\)/],
     ['body-scan.js', /fmtDate\(localDay\(new Date\(r\.granted_at\)\)\)/],
-    ['body-insights.js', /esc\(localDay\(new Date\(latest\.meta\.captured_at\)\)\)/],
+    ['body-insights.js', /esc\(fmtDate\(localDay\(new Date\(latest\.meta\.captured_at\)\)\)\)/],
     ['admin.js', /const expVal=v\.expires_at\?localDay\(new Date\(v\.expires_at\)\):''/],
-    ['org-insights.js', /esc\(localDay\(new Date\(record\.savedAt\)\)\)/],
+    ['org-insights.js', /esc\(fmtDate\(localDay\(new Date\(record\.savedAt\)\)\)\)/],
   ];
   for (const [file, needle] of expected) {
     assert.match(read(path.join('js', file)), needle, file + ' should render the local day');

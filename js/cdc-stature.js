@@ -534,7 +534,8 @@ function percentileTrack(heightRows, birthdate, sex){
     .sort((a,b) => b.d - a.d);
   if(!pts.length) return null;
   const latest = pts[0];
-  const prior = pts.find(p => (latest.d - p.d) / 86400000 >= CROSS_MIN_DAYS);
+  // Whole days, as in growthVelocity: the day the clocks go forward has 23 hours.
+  const prior = pts.find(p => Math.round((latest.d - p.d) / 86400000) >= CROSS_MIN_DAYS);
   const out = { latest, prior: prior || null, crossed: null };
   if(prior){
     const delta = latest.pct - prior.pct;

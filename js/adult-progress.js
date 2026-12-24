@@ -195,13 +195,13 @@ async function openAdultProgress(){
   ]);
   if (results.some(r => r.error)) {
     results.filter(r => r.error).forEach(r => console.error(r.error));
-    card.innerHTML = '<div class="grab"></div>' + named('<h3>Progress over time</h3><p class="empty">Your progress isn’t available on this account yet.</p>');
+    card.innerHTML = named('<h3>Progress over time</h3><p class="empty">Your progress isn’t available on this account yet.</p>');
     return;
   }
   const [logs, items, readings, days, prefs] = results.map(r => r.data);
   const records = readings || [];
   const activity = Object.fromEntries(ADULT_PROGRESS_ACTIVITY.map(k => [k, adultActivityByWeek(records, weeks, k)]));
-  card.innerHTML = '<div class="grab"></div>' + named(adultProgressMarkup({
+  card.innerHTML = named(adultProgressMarkup({
     weeks, workouts:adultWorkoutsByWeek(logs || [], weeks, items || []), activity,
     weight:adultWeightSeries(records, from), habits:adultHabitsByWeek(days || [], prefs || null, weeks), prefs:prefs || null,
   }));
