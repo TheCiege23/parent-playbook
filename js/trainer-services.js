@@ -9,7 +9,7 @@ const SVC_FORMATS=[['in_person','In-person'],['virtual','Virtual'],['hybrid','Bo
 async function openTrainerServices(){
   if(marketplaceOff()) return;
   document.body.classList.remove('auth'); setAppBg();
-  root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading" style="border-top-color:var(--green);border-color:var(--line)"></div><div>Loading…</div></div>`;
+  root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading"></div><div>Loading…</div></div>`;
   try{ await loadRef(); }catch(err){ console.error(err); return bootError(); }
   let svcs=[];
   try{ const { data, error }=await sb.from('services').select('*').eq('trainer_id',state.user.id).order('created_at',{ascending:false});
@@ -123,7 +123,7 @@ function serviceSheet(existing){
 // ---------- incoming bookings ----------
 async function openTrainerBookings(){
   document.body.classList.remove('auth'); setAppBg();
-  root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading" style="border-top-color:var(--green);border-color:var(--line)"></div><div>Loading…</div></div>`;
+  root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading"></div><div>Loading…</div></div>`;
   let rows=[];
   try{ const { data, error }=await sb.from('bookings').select('*, services(title)').eq('trainer_id',state.user.id).order('created_at',{ascending:false});
     if(error) throw error; rows=data||[]; }

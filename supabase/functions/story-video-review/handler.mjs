@@ -1,4 +1,10 @@
-const CORS={'Access-Control-Allow-Origin':'https://playbookbp.com','Access-Control-Allow-Headers':'authorization, apikey, content-type, x-client-info','Access-Control-Allow-Methods':'POST, OPTIONS'};
+// The pages that may call this: the site, and the iOS and Android apps, whose pages load from capacitor://localhost
+// and https://localhost. Until 2026-12-23 only the site was named, so the browser inside each app refused the answer.
+// The other functions answer '*'; this one sends children's video frames to a provider and has always named its
+// caller, so it still does: the request's Origin is echoed only when it is on this list, anything else is answered
+// with the site's origin (which that caller's browser then refuses), and it is never '*'.
+export const ALLOWED_ORIGINS=Object.freeze(['https://playbookbp.com','capacitor://localhost','https://localhost']);
+const corsFor=req=>{const origin=req.headers.get('Origin');return{'Access-Control-Allow-Origin':ALLOWED_ORIGINS.includes(origin)?origin:ALLOWED_ORIGINS[0],'Vary':'Origin','Access-Control-Allow-Headers':'authorization, apikey, content-type, x-client-info','Access-Control-Allow-Methods':'POST, OPTIONS'};};
 const schema={type:'object',additionalProperties:false,required:['visibility','summary','observations','limitations'],properties:{
   visibility:{type:'string',enum:['clear','limited','insufficient']},summary:{type:'string'},limitations:{type:'array',items:{type:'string'}},
   observations:{type:'array',items:{type:'object',additionalProperties:false,required:['frame_index','observation','practice_question'],properties:{frame_index:{type:'integer'},observation:{type:'string'},practice_question:{type:'string'}}}}
@@ -17,6 +23,7 @@ export function validateReviewInput(body){
 }
 export function createStoryReviewHandler({callerClient,serviceClient,apiKey,model,zeroRetentionConfirmed=false,fetchImpl=fetch}){
   return async req=>{
+    const CORS=corsFor(req);
     const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{...CORS,'Content-Type':'application/json'}});
     if(req.method==='OPTIONS')return new Response('ok',{headers:CORS});if(req.method!=='POST')return json({error:'POST required'},405);
     const auth=req.headers.get('Authorization');if(!auth)return json({error:'Sign in first'},401);

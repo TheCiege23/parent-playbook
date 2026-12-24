@@ -65,15 +65,19 @@ let campSport = '';
 async function openCamps(){
   logUsageEvent('camps_viewed');
   document.body.classList.remove('auth'); setAppBg();
-  root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading" style="border-top-color:var(--green);border-color:var(--line)"></div><div>Finding camps…</div></div>`;
-  try{ await loadRef(); }catch(err){ console.error(err); return bootError(); }
+  root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading"></div><div>Finding camps…</div></div>`;
+  // The spinner is this call's mark, as in openMyOrg (js/org.js): once anything else has redrawn the page, stop.
+  const spin=root.firstElementChild, here=()=>root.firstElementChild===spin;
+  const failed=err=>{ console.error(err); if(here()) adminError(openCamps,'Camps & programs'); };
+  try{ await loadRef(); }catch(err){ return failed(err); }
   let camps=[];
   try{
     const { data, error } = await sb.from('camps')
       .select('id,org_name,sport_key,age_min,age_max,location_text,start_date,end_date,description,external_signup_url')
       .eq('status','approved').order('start_date',{ascending:true,nullsFirst:false});
     if(error) throw error; camps=data||[];
-  }catch(err){ console.error(err); return bootError(); }
+  }catch(err){ return failed(err); }
+  if(!here()) return;
   const sports=(state.ref&&state.ref.sports)||[];
   // Drop camps that have already finished. The query orders by start_date ascending, so
   // without this the OLDEST listings sat at the top of the screen — a parent opening
@@ -85,10 +89,10 @@ async function openCamps(){
   root.innerHTML = H`<div class="app-pad" style="padding-top:26px">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
       <h1 style="font-size:22px">Camps &amp; programs</h1>
-      <button class="pill" id="cpDone">Done</button>
+      <button class="pill" id="cpDone" data-back="1">Done</button>
     </div>
     <p style="color:var(--muted);font-size:13px;margin:0 0 12px">Sign-up happens with the organization directly — nothing here is booked or paid through Parent Playbook.</p>
-    <div class="chipgrid" id="cpsports" style="margin-bottom:12px">
+    <div class="chipgrid" id="cpsports" role="group" aria-label="Sport" style="margin-bottom:12px">
       <div class="chip ${!campSport?'on':''}" role="button" tabindex="0" data-s="">All</div>
       ${sports.map(s=>`<div class="chip ${campSport===s.key?'on':''}" role="button" tabindex="0" data-s="${s.key}">${esc(s.name)}</div>`).join('')}
     </div>
@@ -98,7 +102,7 @@ async function openCamps(){
       <div class="gi">＋</div><div class="gt"><b>Know a camp that should be here?</b>
         <span>List it — reviewed before other families see it.</span></div><i>›</i></div>
   </div>`;
-  $("#cpDone").onclick=()=>renderApp('profile');
+  $("#cpDone").onclick=()=>renderApp('account');
   $("#cpsports").querySelectorAll('.chip').forEach(c=>c.onclick=()=>{ campSport=c.dataset.s; openCamps(); });
   $("#cpSubmit").onclick=openSubmitCamp;
 }
@@ -129,20 +133,20 @@ function openSubmitCamp(){
       usually within a couple of days. Sign-up itself always stays on the organization's own site; this is a
       listing, not a booking.</p>
 
-    <div class="field"><label>Organization name</label><input id="cOrg" maxlength="200" placeholder="e.g. Riverside Youth Football Camp"/></div>
-    <div class="field"><label>Your name</label><input id="cContactName" maxlength="120" placeholder="Who we can reach about this listing"/></div>
+    <div class="field"><label>Organization name</label><input id="cOrg" maxlength="200" placeholder="e.g. Riverside Football Camp"/></div>
+    <div class="field"><label>Your name</label><input id="cContactName" maxlength="120" placeholder="Who to ask about this listing"/></div>
     <div class="field"><label>Contact email</label><input id="cContactEmail" type="email" maxlength="254" placeholder="camp@example.com"/></div>
     <div class="field"><label>Sport</label>
       <select id="cSport"><option value="">Not sport-specific</option>
         ${sports.map(s=>`<option value="${esc(s.key)}">${esc(s.name)}</option>`).join('')}</select></div>
-    <div class="field" style="display:flex;gap:10px">
-      <div style="flex:1"><label>Youngest age</label><input id="cAgeMin" type="number" min="0" max="19" inputmode="numeric"/></div>
-      <div style="flex:1"><label>Oldest age</label><input id="cAgeMax" type="number" min="0" max="19" inputmode="numeric"/></div>
+    <div class="row2">
+      <div class="field"><label>Youngest age</label><input id="cAgeMin" type="number" min="0" max="19" inputmode="numeric"/></div>
+      <div class="field"><label>Oldest age</label><input id="cAgeMax" type="number" min="0" max="19" inputmode="numeric"/></div>
     </div>
     <div class="field"><label>Location</label><input id="cLoc" maxlength="200" placeholder="City, State"/></div>
-    <div class="field" style="display:flex;gap:10px">
-      <div style="flex:1"><label>Starts</label><input id="cStart" type="date"/></div>
-      <div style="flex:1"><label>Ends</label><input id="cEnd" type="date"/></div>
+    <div class="row2">
+      <div class="field"><label>Starts</label><input id="cStart" type="date"/></div>
+      <div class="field"><label>Ends</label><input id="cEnd" type="date"/></div>
     </div>
     <div class="field"><label>Description</label><textarea id="cDesc" rows="3" maxlength="2000"></textarea></div>
     <div class="field"><label>Sign-up link</label><input id="cUrl" type="url" maxlength="2048" placeholder="https://…"/></div>
@@ -184,24 +188,33 @@ function openSubmitCamp(){
 // ---------- admin review ----------
 async function openCampsAdminQueue(){
   document.body.classList.remove('auth'); setAppBg();
-  root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading" style="border-top-color:var(--green);border-color:var(--line)"></div><div>Loading…</div></div>`;
+  root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading"></div><div>Loading…</div></div>`;
+  // The spinner is this call's mark, as in openMyOrg (js/org.js): once anything else has redrawn the page, stop.
+  const spin=root.firstElementChild, here=()=>root.firstElementChild===spin;
   let rows=[];
   try{
-    const { data, error } = await sb.from('camps')
-      .select('id,org_name,contact_name,contact_email,sport_key,age_min,age_max,location_text,start_date,end_date,description,external_signup_url,status,created_at')
-      .order('created_at',{ascending:true}).limit(200);
-    if(error) throw error; rows=data||[];
-  }catch(err){ console.error(err); return adminError(openCampsAdminQueue); }
+    // This was one read of the oldest 200 listings of any status, so once 200 had ever been submitted a new one never
+    // reached the admin. Listings still awaiting review are read on their own, longest waiting first, and the ones
+    // already decided follow, newest first, so a decided listing can never push a pending one off the screen.
+    const cols='id,org_name,contact_name,contact_email,sport_key,age_min,age_max,location_text,start_date,end_date,description,external_signup_url,status,created_at';
+    const [waiting, decided] = await Promise.all([
+      sb.from('camps').select(cols).eq('status','pending').order('created_at',{ascending:true}).limit(200),
+      sb.from('camps').select(cols).neq('status','pending').order('created_at',{ascending:false}).limit(200),
+    ]);
+    if(waiting.error) throw waiting.error; if(decided.error) throw decided.error;
+    rows=[...(waiting.data||[]), ...(decided.data||[])];
+  }catch(err){ console.error(err); if(here()) adminError(openCampsAdminQueue,'Camps & programs review'); return; }
+  if(!here()) return;
   const pending = rows.filter(r=>r.status==='pending');
   root.innerHTML = H`<div class="app-pad" style="padding-top:26px">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
       <h1 style="font-size:22px">Camps &amp; programs review</h1>
-      <button class="pill" id="ccDone">Done</button>
+      <button class="pill" id="ccDone" data-back="1">Done</button>
     </div>
     <p style="color:var(--muted);font-size:13px;margin:0 0 12px">${pending.length} awaiting review · ${rows.length} total</p>
     ${rows.length ? rows.map(campAdminCard).join('') : H`<div class="card app-pad"><div class="empty">Nothing submitted yet.</div></div>`}
   </div>`;
-  $("#ccDone").onclick=()=>renderApp('profile');
+  $("#ccDone").onclick=()=>renderApp('account');
   rows.forEach(c=>{
     const ap=$("#cAppr"+c.id.replace(/[^a-zA-Z0-9]/g,'')), rj=$("#cRej"+c.id.replace(/[^a-zA-Z0-9]/g,''));
     if(ap) ap.onclick=()=>campAdminSet(c.id,'approved');
@@ -233,9 +246,12 @@ function campAdminCard(c){
   </div>`;
 }
 async function campAdminSet(id,status){
-  const { error } = await sb.from('camps')
-    .update({ status, reviewed_by: state.user.id, reviewed_at: new Date().toISOString() }).eq('id',id);
-  if(error){ console.error(error); toast('Could not update that'); return; }
+  const page=root.firstElementChild;
+  // An update that row-level security filters down to no rows comes back with no error, and this toasted "Approved"
+  // over a listing that had not changed. .select('id') makes the reply list the rows that changed, so none is a failure.
+  const { data, error } = await sb.from('camps')
+    .update({ status, reviewed_by: state.user.id, reviewed_at: new Date().toISOString() }).eq('id',id).select('id');
+  if(error || !(data||[]).length){ console.error(error||'No listing was changed.'); toast('Could not update that'); return; }
   toast(status==='approved'?'Approved':'Rejected');
-  openCampsAdminQueue();
+  if(root.firstElementChild===page) openCampsAdminQueue();   // unless they have gone back meanwhile
 }

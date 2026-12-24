@@ -19,7 +19,7 @@ function csReadingLine(row) {
   const outputs = row.record?.outputs || [];
   const measured = outputs.filter(o => o.status === 'measured').length;
   const strength = measured ? measured + ' measured' : outputs.length + ' device ' + (outputs.length === 1 ? 'estimate' : 'estimates');
-  return esc(localDay(new Date(row.measuredAt))) + ' · ' + esc(CS_SOURCE_SHORT[row.sourceClass] || row.sourceClass)
+  return esc(fmtDate(localDay(new Date(row.measuredAt)))) + ' · ' + esc(CS_SOURCE_SHORT[row.sourceClass] || row.sourceClass)
     + ' · ' + esc(outputs.length + (outputs.length === 1 ? ' value' : ' values') + ', ' + strength);
 }
 

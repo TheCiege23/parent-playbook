@@ -16,15 +16,18 @@ const STORED_SESSION = 'sb-synthetic-auth-token';
 
 // Loads js/landing.js as the page would, at `hash`, with or without a stored Supabase session.
 function visit(hash, { session = false, search = '' } = {}) {
-  const pushed = [];
+  const pushed = [], replaced = [];
   const booted = [];
-  const el = () => ({ hidden: false, classList: { add() {} } });
+  const el = () => ({ hidden: false, classList: { add() {}, remove() {} } });
   const landing = el(), root = Object.assign(el(), { hidden: true });
   const location = { hash, search, pathname: '/' };
   const store = session ? { [STORED_SESSION]: '{"synthetic":true}' } : {};
   const ctx = {
     location,
-    history: { pushState(_s, _t, url) { pushed.push(url); location.hash = url; } },
+    history: {
+      pushState(_s, _t, url) { pushed.push(url); location.hash = url; },
+      replaceState(_s, _t, url) { replaced.push(url); location.hash = url; },
+    },
     localStorage: { get length() { return Object.keys(store).length; }, key: i => Object.keys(store)[i] ?? null, getItem: k => store[k] ?? null },
     navigator: {},
     document: {
@@ -36,14 +39,14 @@ function visit(hash, { session = false, search = '' } = {}) {
   };
   ctx.window = Object.assign(ctx, { matchMedia: () => ({ matches: false }), addEventListener() {} });
   vm.runInNewContext(LANDING, ctx, { filename: 'js/landing.js' });
-  return { hash: location.hash, pushed, booted, landingHidden: landing.hidden, rootHidden: root.hidden };
+  return { hash: location.hash, pushed, replaced, booted, landingHidden: landing.hidden, rootHidden: root.hidden };
 }
 
 test('THE CASE: a signed-in parent opening /#adult keeps #adult, so Your training opens', () => {
   const r = visit('#adult', { session: true });
   assert.deepEqual(r.booted, ['default'], 'the app boots');
   assert.equal(r.hash, '#adult');
-  assert.deepEqual(r.pushed, [], 'nothing rewrites the address');
+  assert.deepEqual([r.pushed, r.replaced], [[], []], 'nothing rewrites the address');
 });
 
 test('a signed-out visitor to /#adult goes into the app, where boot() shows sign-in, and keeps #adult for afterwards', () => {
@@ -62,14 +65,15 @@ test('every app tab survives as a deep link, so the next tab added to shell.js c
   for (const tab of tabs) {
     const r = visit('#' + tab, { session: true });
     assert.equal(r.hash, '#' + tab, tab);
-    assert.deepEqual(r.pushed, [], tab);
+    assert.deepEqual([r.pushed, r.replaced], [[], []], tab);
   }
 });
 
 test('anything else still becomes #app for a signed-in visitor, and a signed-out visitor still sees the marketing page', () => {
   for (const hash of ['', '#faq', '#adultx', '#access_token_leftover']) {
     const r = visit(hash, { session: true });
-    assert.deepEqual(r.pushed, ['#app'], JSON.stringify(hash));
+    assert.deepEqual(r.replaced, ['#app'], JSON.stringify(hash));
+    assert.deepEqual(r.pushed, [], 'in place: an entry of its own made the first press of Back do nothing');
   }
   const r = visit('#faq');
   assert.deepEqual(r.booted, [], 'no boot');
@@ -83,5 +87,6 @@ test('for an account without Adult Training, #adult falls back to Profile with a
   const core = read('js/core.js');
   assert.match(core, /function adultTrainingOff\(\)\{\s*if\(adultTrainingOn\(\)\) return false;\s*toast\('Adult training isn\\'t available yet'\);\s*renderApp\('profile'\);\s*return true;/);
   assert.match(read('js/shell.js'), /if\(tab==='adult' && adultTrainingOff\(\)\) return;/);
-  assert.match(read('js/auth.js'), /const tab=\(location\.hash\|\|''\)\.slice\(1\);\s*renderApp\(APP_TABS\.includes\(tab\)\?tab:'week'\);/);
+  // The promise is kept ("const drawn=") so the outbox is sent once this first screen is drawn; the tab it opens is unchanged.
+  assert.match(read('js/auth.js'), /const tab=\(location\.hash\|\|''\)\.slice\(1\);\s*(?:const drawn=)?renderApp\(APP_TABS\.includes\(tab\)\?tab:'week'\);/);
 });

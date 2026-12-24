@@ -227,7 +227,17 @@ test('the counts are remembered per roster on the device, and a broken store is 
 });
 
 // ---- the screen ----
-function screen({ team, user = { id: 'coach' }, extra = {} }) {
+// The screen asks the clock which practice of the week this is, so these tests need a day of their own. They used
+// the real one: with practice on Tuesday and Thursday the screen says "Practice 1" until Wednesday and "Practice 2"
+// from Thursday, so two tests passed Monday to Wednesday and failed Thursday to Sunday, on every branch. The day is
+// now Wednesday 2 December 2026, the day after the roster in these tests was made, unless a test names another.
+function clockOn(y, m, d) {
+  return class Pinned extends Date {
+    constructor(...args) { if (args.length) super(...args); else super(y, m - 1, d, 12); }
+    static now() { return new Date(y, m - 1, d, 12).getTime(); }
+  };
+}
+function screen({ team, user = { id: 'coach' }, extra = {}, today = [2026, 12, 2] }) {
   const calls = [];
   const els = new Map();
   const host = { className: '', style: {}, innerHTML: '',
@@ -238,7 +248,7 @@ function screen({ team, user = { id: 'coach' }, extra = {} }) {
     maybeSingle: async () => team instanceof Error ? { data: null, error: team } : { data: team, error: null } }; return q; } };
   const c = context({ sb, root, state: { user }, document: { createElement: () => host }, toast: m => calls.push('toast:' + m),
     renderApp: v => calls.push('render:' + v), openOrgRoster: id => calls.push('roster:' + id), sportName: k => k === 'basketball' ? 'Basketball' : k,
-    weeksSince: () => 0, console: { error() {} }, ...extra });
+    weeksSince: () => 0, console: { error() {} }, Date: clockOn(...today), ...extra });
   return { c, host, calls, els };
 }
 
@@ -254,6 +264,18 @@ test('the roster owner gets the plan for their team', async () => {
   assert.match(host.innerHTML, /Practice 1 · this one/);
   assert.match(host.innerHTML, /not attributed to an outside source/);
   assert.doesNotMatch(host.innerHTML, /undefined|null|NaN/);
+});
+
+test('the plan on screen moves to the next practice on the week\'s second practice day, whatever day the tests run', async () => {
+  const team = { id: 't1', name: 'Hoops', sport_key: 'basketball', practice_days: [1, 3], created_by: 'coach', created_at: '2026-12-01' };
+  const shown = async today => {
+    const { c, host } = screen({ team, today });
+    await c.openTeamPractice('t1');
+    return /<b>(Practice \d+[^<]*)<\/b>/.exec(host.innerHTML)[1];
+  };
+  // Tuesday 1 to Sunday 6 December 2026: the first practice until Thursday's, then the second for the rest of the week.
+  assert.deepEqual(await Promise.all([1, 2, 3, 4, 5, 6].map(day => shown([2026, 12, day]))),
+    ['Practice 1 · this one', 'Practice 1 · this one', 'Practice 2 · this one', 'Practice 2 · this one', 'Practice 2 · this one', 'Practice 2 · this one']);
 });
 
 test('remembered counts put a line for today on every block of the plan', async () => {

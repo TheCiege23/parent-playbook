@@ -34,13 +34,49 @@ const METRIC_GLYPH = { dash_40:'40', height:'Ht', broad_jump:'▮', shuttle:'↕
   vertical:'▲', plank_hold:'⏱', catch_pct:'%', weight:'lb' };
 
 function metricMeta(key){ return (state.ref&&state.ref.metrics||[]).find(m=>m.key===key)||null; }
-function metricName(key){ return (metricMeta(key)||{}).name || key; }
+// A scan saves outputs that have no row in the metrics table (reaction_time, hip_width, the
+// left_/right_ lengths). This used to fall back to the raw key, so Growth listed a measurement
+// called "left_shoulder_hip_length". Use the label the app already has for that output, and
+// failing that the key in plain words.
+function metricName(key){
+  const name=(metricMeta(key)||{}).name
+    || (typeof BODY_OUTPUTS!=='undefined' && BODY_OUTPUTS[key] && BODY_OUTPUTS[key].label)
+    || (typeof BI_LABELS!=='undefined' && BI_LABELS[key]);
+  if(name) return name;
+  const words=String(key??'').replace(/_/g,' ').trim();
+  return words ? words[0].toUpperCase()+words.slice(1) : '';
+}
+// Which way is better. The metrics table answers for the metrics it lists. Reaction time is not
+// listed, so nothing said lower is better and a faster reaction was drawn as "▼" while a slower
+// one read "▲ better". Until it has a row, the app answers for it here.
+const LOWER_IS_BETTER_UNLISTED = { reaction_time:true };
+function metricLowerIsBetter(key){
+  const m=metricMeta(key);
+  return m ? !!m.lower_is_better : !!LOWER_IS_BETTER_UNLISTED[key];
+}
+// Body size is described, never judged. A child's height, weight and the lengths a scan estimates are not
+// "better" when they go up or worse when they go down, and the metrics table cannot say so: it has one
+// column, lower_is_better, and false there reads as "higher is better". So a child who gained three pounds was
+// shown a green "▲ better 3 lb" and one who lost them a "▼". These readings get the change and nothing else.
+function metricIsBodySize(key){
+  return key==='height' || key==='weight' || key==='sitting_height' || (typeof BODY_OUTPUTS!=='undefined' && !!BODY_OUTPUTS[key]);
+}
+// The chip beside a measurement: how the latest reading compares with the last one taken the same way.
+function changeChip(key, latest, prev, unit){
+  const cur=Number(latest.value), prv=Number(prev.value);
+  const diff=Math.round(Math.abs(cur-prv)*100)/100, u=unit?' '+esc(unit):'';
+  // The same number twice used to read "▼ 0", a down arrow for nothing having moved.
+  if(diff===0) return '<span class="pill flat">no change</span>';
+  if(metricIsBodySize(key)) return `<span class="pill flat">${cur>prv?'+':'−'}${diff}${u}</span>`;
+  const better = metricLowerIsBetter(key) ? cur<prv : cur>prv;
+  return `<span class="pill ${better?'good':'flat'}">${better?'▲ better':'▼'} ${diff}${u}</span>`;
+}
 
-// Height in inches reads as a number nobody uses out loud. 54 -> 4′ 6″.
+// Height in inches reads as a number nobody uses out loud. 54 -> 4′ 6″, 59.5 -> 4′ 11.5″. Rounding the inches by
+// themselves printed 59.5 as 4′ 12″, which is no height at all, and dropped the half inch the parent had measured.
 function fmtMeasure(key, value, unit){
-  const v=Number(value);
-  if(key==='height' && unit==='in' && v>=24) return Math.floor(v/12)+'′ '+Math.round(v%12)+'″';
-  const n=Math.round(v*100)/100;
+  const n=Math.round(Number(value)*100)/100;
+  if(key==='height' && unit==='in' && n>=24) return Math.floor(n/12)+'′ '+Math.round(n%12*100)/100+'″';
   return n+(unit?' '+unit:'');
 }
 
@@ -68,11 +104,14 @@ function movementComparable(a, b){
     && sameMeasure(a.source)===sameMeasure(b.source)
     && sameMeasure(a.conditions)===sameMeasure(b.conditions);
 }
-// The readings from `list` that can honestly sit on one chart with the most recent one.
+// The readings from `list` that can honestly sit on one chart with the most recent one. One for each day: the later of
+// two is the one that counts, and the other is not something to compare with. A slip of 95 inches put right to 59 said
+// the child had lost 36, and stood in the chart between the real ones.
 function comparableRun(list){
   if(!list || !list.length) return [];
-  const latest=list[0];
-  return list.filter(m=>movementComparable(m,latest) && Number.isFinite(Number(m.value)));
+  const latest=list[0], days=new Set();
+  return list.filter(m=>movementComparable(m,latest) && Number.isFinite(Number(m.value))
+    && !(m.measured_on && days.has(m.measured_on)) && days.add(m.measured_on));
 }
 
 function trendBars(list, lowerIsBetter){
@@ -90,10 +129,30 @@ function trendBars(list, lowerIsBetter){
 async function screenGrowth(){
   logUsageEvent('view_growth');
   const a=state.active; const age=ageFrom(a.birthdate); const band=ageBand(age);
-  const [{data:goals},{data:meas},{data:sess},{data:sports},{data:grow},{data:coachUp},{data:games},{data:miles}] = await Promise.all([
+  // Every reading, newest first, read in pages. This used to take only the newest 60 rows. One
+  // body scan writes up to 25, so after two or three scans the height, weight and dash rows fell
+  // out of the window: the hero went back to "Time one…", the height-for-age card vanished and
+  // Pop Warner asked for a weight that was already recorded. created_at and id break ties so
+  // same-day readings keep one order from page to page. A failed page throws, and the screen
+  // offers Retry, because part of the record must never be shown as all of it.
+  const everyMeasurement=async()=>{
+    const rows=[];
+    for(let offset=0;;offset+=500){
+      const {data,error}=await sb.from('measurements').select('*').eq('athlete_id',a.id)
+        .order('measured_on',{ascending:false}).order('created_at',{ascending:false}).order('id',{ascending:false})
+        .range(offset,offset+499);
+      if(error) throw error;
+      rows.push(...(data||[]));
+      if(!data || data.length<500) break;
+    }
+    return {data:rows};
+  };
+  const loaded = await Promise.all([
     sb.from('goals').select('*').eq('athlete_id',a.id).order('created_at'),
-    sb.from('measurements').select('*').eq('athlete_id',a.id).order('measured_on',{ascending:false}).limit(60),
-    sb.from('sessions').select('done_on,title').eq('athlete_id',a.id).order('done_on',{ascending:false}).limit(60),
+    everyMeasurement(),
+    // The count is asked for because the line under this screen read "60 sessions logged" for
+    // anyone with more than the 60 rows fetched here.
+    sb.from('sessions').select('done_on,title',{count:'exact'}).eq('athlete_id',a.id).order('done_on',{ascending:false}).limit(60),
     sb.from('athlete_sports').select('sport_key,is_primary,age_cutoff_md,pw_ball_carrier_lb').eq('athlete_id',a.id),
     // sex + parent heights drive the maturity card. Read fresh rather than from
     // state.active, which is cached from a login that predates these columns.
@@ -101,10 +160,15 @@ async function screenGrowth(){
       .eq('id',a.id).maybeSingle(),
     sb.from('coach_updates').select('kind,body,created_at').eq('athlete_id',a.id)
       .order('created_at',{ascending:false}).limit(1),
-    sb.from('games').select('game_date,opponent').eq('athlete_id',a.id).order('game_date',{ascending:false}).limit(1),
-    sb.from('milestones').select('milestone_date,title').eq('athlete_id',a.id).order('milestone_date',{ascending:false}).limit(1),
+    sb.from('games').select('game_date,opponent').eq('athlete_id',a.id).order('game_date',{ascending:false}).order('created_at',{ascending:false}).limit(1),
+    sb.from('milestones').select('milestone_date,title').eq('athlete_id',a.id).order('milestone_date',{ascending:false}).order('created_at',{ascending:false}).limit(1),
   ]);
+  // A failed read looks like an empty one, and this screen then asked for a goal that was already set and counted no
+  // sessions. The last three only point to other screens, so those may be missing.
+  loaded.forEach((r,i)=>{ if(r.error){ if(i<5) throw r.error; console.error(r.error); } });
+  const [{data:goals},{data:meas},{data:sess,count:sessCount},{data:sports},{data:grow},{data:coachUp},{data:games},{data:miles}] = loaded;
   const latestCoachUp = (coachUp||[])[0] || null;
+  const sessTotal = Number.isInteger(sessCount) ? Math.max(sessCount,(sess||[]).length) : (sess||[]).length;
   const latestGame=(games||[])[0]||null, latestMile=(miles||[])[0]||null;
   const journeyLatest=latestMile&&(!latestGame||latestMile.milestone_date>=latestGame.game_date)
     ? {kind:'milestone',date:latestMile.milestone_date,title:latestMile.title}
@@ -148,14 +212,14 @@ async function screenGrowth(){
     // Same rule as the trend bars below: the hero number is the one a parent reads first,
     // so it must not claim an improvement over a reading taken a different way.
     const prev=comparableRun(leadList)[1];
-    const mm=metricMeta(leadKey)||{};
+    const mm=metricMeta(leadKey)||{}, lower=metricLowerIsBetter(leadKey);
     let delta='';
     if(prev){
       const cur=Number(latest.value), prv=Number(prev.value);
-      const better = mm.lower_is_better ? cur<prv : cur>prv;
+      const better = lower ? cur<prv : cur>prv;
       const diff=Math.round(Math.abs(cur-prv)*100)/100;
       // "0.4s faster" reads right for a time; "2in more" reads right for a distance.
-      const word = mm.lower_is_better ? (better?'faster':'slower') : (better?'more':'less');
+      const word = lower ? (better?'faster':'slower') : (better?'more':'less');
       delta = `<span class="gh-delta ${better?'up':'down'}">${diff}${esc(mm.unit||'')} ${word}</span>`;
     }
     heroBody = H`<div class="gh-num"><b>${esc(String(Math.round(Number(latest.value)*100)/100))}</b><span>${esc(mm.unit||'')}</span></div>
@@ -189,26 +253,25 @@ async function screenGrowth(){
       </div>
       <div class="card app-pad">
         ${metricKeys.map(k=>{
-          const list=byMetric[k], latest=list[0], mm=metricMeta(k)||{};
+          const list=byMetric[k], latest=list[0], mm=metricMeta(k)||{}, lower=metricLowerIsBetter(k);
           // Compare against the most recent reading taken the same way, not simply the
           // row before it. If there is no comparable one, say so instead of an arrow.
-          const run=comparableRun(list), prev=run[1];
+          const run=comparableRun(list), prev=run[1], earlier=list.some(m=>m.measured_on!==latest.measured_on);
           let chip='';
           if(prev){
-            const cur=Number(latest.value), prv=Number(prev.value);
-            const better = mm.lower_is_better ? cur<prv : cur>prv;
-            const diff=Math.round(Math.abs(cur-prv)*100)/100;
-            chip=`<span class="pill ${better?'good':'flat'}">${better?'▲ better':'▼'} ${diff}${mm.unit?' '+esc(mm.unit):''}</span>`;
-          } else if(list.length>1){
-            chip=`<span class="pill flat">measured differently · not compared</span>`;
+            // The unit is the reading's own when the metrics table has no row for it (a scan output, a reaction
+            // time), so the chip no longer reads "▲ better 0.4" with nothing after the number.
+            chip=changeChip(k, latest, prev, mm.unit||latest.unit||'');
+          } else if(earlier){
+            chip=`<span class="pill flat">not compared</span>`;     // why is said under it
           }
-          const bars=trendBars(list, !!mm.lower_is_better);
+          const bars=trendBars(list, lower);
           const oldest=run[Math.min(run.length,5)-1]||latest;
           return H`<div class="mtrend" data-measure-history="${esc(k)}" role="button" tabindex="0" aria-label="${esc(metricName(k))}: every reading">
-            <div class="mt-h"><b>${esc(metricName(k))}</b>${chip}
+            <div class="mt-h"><span class="mt-n"><b>${esc(metricName(k))}</b>${chip}</span>
               <span class="mt-v">${esc(fmtMeasure(k,latest.value,latest.unit||mm.unit))}</span></div>
             ${bars?H`${bars}<div class="mt-x"><span>${esc(new Date(oldest.measured_on+'T00:00:00').toLocaleDateString(undefined,{month:'short'}))}</span><span>${esc(new Date(latest.measured_on+'T00:00:00').toLocaleDateString(undefined,{month:'short'}))}</span></div>`
-                 :`<div class="mt-x"><span>${run.length>1?'':(list.length>1
+                 :`<div class="mt-x"><span>${run.length>1?'':(earlier
                      ? 'Earlier readings used a different unit, timing method or conditions — measure the same way again to see a trend'
                      : 'One reading — measure again in a few weeks to see a trend')}</span></div>`}
           </div>`;
@@ -242,8 +305,8 @@ async function screenGrowth(){
           <div class="grow"><div class="gi">${g.status==='achieved'?'🏆':(g.type==='physical'?'💪':'🎯')}</div>
             <div class="gt"><b style="${g.status==='achieved'?'opacity:.6':''}">${esc(g.label)}</b><span>${esc(g.type)} · ${esc(g.status)}</span></div>
             <div style="display:flex;gap:6px">
-              ${g.status==='active'?`<button class="btn sm ghost" data-achieve="${esc(g.id)}" title="Mark achieved">✓</button>`:''}
-              <button class="btn sm ghost" data-delgoal="${esc(g.id)}" title="Remove">✕</button>
+              ${g.status==='active'?`<button class="btn sm ghost" data-achieve="${esc(g.id)}" title="Mark achieved" aria-label="Mark achieved: ${esc(g.label)}">✓</button>`:''}
+              <button class="btn sm ghost" data-delgoal="${esc(g.id)}" title="Remove" aria-label="Remove goal: ${esc(g.label)}">✕</button>
             </div></div>`).join('')
           :`<p class="empty">No goals yet — add one to shape the week.</p>`}
       </div>
@@ -296,7 +359,7 @@ async function screenGrowth(){
           <span class="pill">Browse ›</span></div>
       </div>`:''}
 
-      ${(sess||[]).length?`<p class="muted-note" style="margin-top:16px">${sess.length} session${sess.length===1?'':'s'} logged, most recently ${esc(fmtDate(sess[0].done_on))}.</p>`:''}
+      ${(sess||[]).length?`<p class="muted-note" style="margin-top:16px">${sessTotal} session${sessTotal===1?'':'s'} logged, most recently ${esc(fmtDate(sess[0].done_on))}.</p>`:''}
     </div>`;
   bindTop();
   bindPlaybookPath();
@@ -330,13 +393,13 @@ async function screenGrowth(){
     b.disabled=true;
     const { error }=await sb.from('goals').update({status:'achieved'}).eq('id',b.dataset.achieve);
     if(error){ console.error(error); reportError(error,'growth:achieve'); toast('Could not update'); b.disabled=false; return; }
-    toast('Goal achieved 🏆'); renderApp('growth');
+    toast('Goal achieved 🏆'); showSaved('growth',b.isConnected===false);
   });
   $("#screen").querySelectorAll('[data-delgoal]').forEach(b=>b.onclick=async()=>{
     b.disabled=true;
     const { error }=await sb.from('goals').delete().eq('id',b.dataset.delgoal);
     if(error){ console.error(error); reportError(error,'growth:delgoal'); toast('Could not remove'); b.disabled=false; return; }
-    toast('Goal removed'); renderApp('growth');
+    toast('Goal removed'); showSaved('growth',b.isConnected===false);
   });
 }
 

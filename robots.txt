@@ -1,0 +1,5 @@
+# Parent Playbook. Every public page here may be crawled; what a family keeps is behind sign-in.
+User-agent: *
+Allow: /
+
+Sitemap: https://playbookbp.com/sitemap.xml

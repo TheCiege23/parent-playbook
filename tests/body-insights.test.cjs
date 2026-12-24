@@ -29,6 +29,12 @@ test('invalid readings are excluded and names are escaped',()=>{
   assert.ok(!html.includes('<img src=x'));assert.ok(html.includes('&lt;img'));
   assert.ok(html.includes('3D body reconstruction · temporary experiment'));
 });
+test('one saved scan and one measurement in it are said as one',()=>{
+  const c=context(),scan=(id,metric)=>r('2026-09-09',60,{id:id+metric,athlete_id:'a',metric_key:metric,note:'PP_SCAN_V1:'+JSON.stringify({schema:1,id,athlete_id:'a',captured_at:'2026-09-09T10:00:00Z',engine:{id:'e',version:'1',model:'m'}})});
+  const said=rows=>{const html=c.biAssessments(rows).replace(/<[^>]*>/g,' ');return [html.match(/\d+ saved assessments? with/)?.[0],...html.match(/\d+ measurements?\b/g)||[]];};
+  assert.deepEqual(said([scan('one','wingspan')]),['1 saved assessment with','1 measurement']);
+  assert.deepEqual(said([scan('one','wingspan'),scan('one','leg_length'),scan('two','wingspan')]),['2 saved assessments with','2 measurements','1 measurement']);
+});
 test('growth context handles the actual percentile result object and preserves missing inputs',()=>{
   const c=context();
   const athlete={first_name:'Sample',birthdate:'2014-01-01',sex_at_birth:'male',mother_height_in:64,father_height_in:70};
@@ -38,7 +44,7 @@ test('growth context handles the actual percentile result object and preserves m
 });
 test('screen loads every page, compares dates interactively, and exports original records',async()=>{
   const rows=Array.from({length:501},(_,i)=>r('2026-09-09',60,{id:String(i)}));
-  const elements={},host={innerHTML:'',querySelector:s=>elements[s]??(elements[s]={})};
+  const elements={},focused=[],host={innerHTML:'',querySelector:s=>elements[s]??(elements[s]={focus:()=>focused.push(s)})};
   const calls=[];let blob;
   const doc={querySelector:()=>host,createElement:()=>({click(){calls.push('download')}})};
   const c=context({document:doc,state:{active:{id:'athlete',first_name:'Sample'}},topBar:()=>'',bindTop(){},renderApp(){},URL:{createObjectURL:b=>{blob=b;return 'blob:test'},revokeObjectURL(){}},setTimeout:fn=>fn(),sb:{from:()=>({select(){return this},eq(){return this},async maybeSingle(){return {data:{},error:null}},order(){return this},range(a,b){calls.push([a,b]);return Promise.resolve({data:rows.slice(a,b+1),error:null})}})}});
@@ -47,6 +53,7 @@ test('screen loads every page, compares dates interactively, and exports origina
   elements['#biReport'].onclick();assert.match(await blob.text(),/Sample's assessment report/);
   elements['#biCSV'].onclick();assert.match(await blob.text(),/measurement_id/);assert.equal((await blob.text()).split('\r\n').length,502);
   elements['#biBaseline'].onchange({target:{value:''}});assert.ok(host.innerHTML.includes('No comparison'));
+  assert.deepEqual(focused,['#biBaseline'],'both lists are drawn again, and whoever was on one is still on it');
 });
 test('failed queries propagate and a stale request cannot paint another athlete',async()=>{
   const host={innerHTML:'',querySelector(){throw Error('must not draw')}};

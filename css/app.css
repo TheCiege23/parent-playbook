@@ -3,49 +3,112 @@
      are pushed for contrast. --green-d is now the pine used across the landing page,
      which is what ties the marketing page and the app together. */
   :root{
-    --paper:#F6F2E9; --ink:#111A15; --muted:#6C6A63; --line:#E7E2D8;
+    /* --muted and --line were each taken one step darker in the December 2026 refresh:
+       muted now holds 5:1 on bone, on --soft and on the tag fills, and a hairline in
+       --line is visible on bone without needing a shadow to find the card edge. */
+    --paper:#F6F2E9; --ink:#111A15; --muted:#63615A; --line:#E4DED2;
     --green:#17936F; --green-d:#0E3B31; --amber:#EFA33B; --amber-s:#FAEBD4;
     --card:#FFFFFF; --good:#27694D; --soft:#F1EDE3; --danger:#B4451F;
-    --shadow:0 1px 2px rgba(28,27,24,.05), 0 8px 24px rgba(28,27,24,.06);
+    --shadow:0 1px 2px rgba(17,26,21,.05), 0 10px 26px -10px rgba(17,26,21,.12);
     /* landing-page tokens the app also uses */
     --pine-900:#0B1F1A; --ink-deep:#04120E; --green-lift:#1FB388;
     /* Clay is a pairing, not a colour: --clay for borders/fills/large type,
        --clay-ink for anything ≤13px (clay itself is 3.8:1 on bone and fails). */
     --clay:#C0603F; --clay-ink:#A34E30;
+    /* Names the templates already reach for. Until these existed, var(--bg) resolved to
+       nothing and every screen from 768px up sat on a bare white page, and the coach
+       badge that asks for --green-pale had no fill at all. */
+    --bg:var(--paper); --green-pale:#DFF0E8; --amber-pale:#FCEEDA; --amber-ink:#8A5A16; --muted-soft:#6F6D66;
+    /* The system the components below are built from: one type stack per job, four
+       radii, three elevations, one focus colour that holds 3:1 on bone and on pine. */
+    --font-display:'Archivo',system-ui,sans-serif;
+    --font-body:'Public Sans',system-ui,sans-serif;
+    --font-mono:'JetBrains Mono',ui-monospace,monospace;
+    --r-sm:10px; --r-md:14px; --r-lg:18px; --r-xl:24px;
+    --shadow-1:0 1px 2px rgba(17,26,21,.07);
+    --shadow-3:0 2px 6px rgba(17,26,21,.06), 0 26px 52px -18px rgba(17,26,21,.26);
+    --focus:#17936F; --line-strong:#8A867A;
+    --ease:cubic-bezier(.2,.8,.2,1);
   }
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  /* "hidden" lost to any class that sets display. Inviting a coach still said "The whole household is included",
+     because that box is a flex row. */
+  [hidden]{display:none!important}
+  html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
   html,body{margin:0;padding:0}
   body{
-    font-family:'Public Sans',system-ui,sans-serif;background:var(--paper);color:var(--ink);
+    font-family:var(--font-body);background:var(--paper);color:var(--ink);
     -webkit-font-smoothing:antialiased;line-height:1.5;
+    overflow-wrap:break-word;   /* a long link in a coach's message, or a long name, made the whole page scroll sideways */
   }
-  h1,h2,h3,h4{font-family:'Archivo',sans-serif;margin:0;line-height:1.15;font-weight:800;letter-spacing:-.02em;text-wrap:balance}
-  .wrap{max-width:480px;margin:0 auto;min-height:100dvh;position:relative;padding-bottom:88px}
+  h1,h2,h3,h4{font-family:var(--font-display);margin:0;line-height:1.15;font-weight:800;letter-spacing:-.02em;text-wrap:balance}
+  .wrap{max-width:480px;margin:0 auto;min-height:100dvh;position:relative;padding-bottom:96px}
   .app-pad{padding:20px 18px}
   button{font-family:inherit;cursor:pointer;border:none;background:none}
   input,select,textarea{font-family:inherit;font-size:16px}
   .hide{display:none !important}
 
+  /* One focus ring for everything that takes the keyboard. Components that draw their
+     own (fields, the code boxes) still win: :where() adds no specificity. Until this
+     rule, .btn, .pill, .chip and the tab bar had no visible focus at all. */
+  :where(a,button,summary,select,[role=button],[role=tab],[tabindex]:not([tabindex="-1"])):focus-visible{
+    outline:2.5px solid var(--focus);outline-offset:2px}
+  /* A baseline for the inputs that are written inline in a template rather than inside
+     a .field. Zero specificity, so every existing rule and inline style still decides. */
+  .sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+  /* The main region takes focus when the section changes (shell.js), so a screen reader lands on it. It is not
+     a control, so it draws no ring. */
+  #screen:focus,#root h1[tabindex]:focus,#root h2[tabindex]:focus,.sheet h3[tabindex]:focus,.story-sheet section:focus{outline:none}
+  /* --line-strong is for the edge of something you type in or switch: it has to be findable against white and
+     against the page (3.6:1 and 3.25:1). --line (1.3:1) stays for dividers and card edges, which carry no meaning. */
+  :where(input:not([type=checkbox],[type=radio],[type=range],[type=file],[type=color],[type=hidden]),select,textarea){
+    min-height:44px;padding:10px 12px;border:1.5px solid var(--line-strong);border-radius:12px;background:#fff;color:var(--ink)}
+  :where(input,select,textarea)::placeholder{color:#77746C;opacity:1}
+  :where(input):placeholder-shown{text-overflow:ellipsis}
+  /* The browser draws the arrow of a list against its border, whatever the padding. This one keeps its distance, and
+     weighs more than the rules that give the lists of one page their own background. */
+  select:not([multiple]):not([size]){appearance:none;-webkit-appearance:none;padding-right:38px;text-overflow:ellipsis;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8' fill='none' stroke='%235A574E' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 1.5 6 6l4.5-4.5'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 14px center;background-size:12px 8px}
+  @media (forced-colors:active){ select:not([multiple]):not([size]){appearance:auto;background-image:none} }
+  /* A file box: the browser's own grey button, dressed like the rest. */
+  :where(input[type=file]){max-width:100%;color:var(--muted)}
+  .field input[type=file]{padding:8px}
+  ::file-selector-button{margin-right:12px;padding:8px 14px;border:1px solid var(--line-strong);border-radius:9px;background:var(--soft);
+    color:var(--green-d);font:inherit;font-size:14px;font-weight:700;cursor:pointer}
+  :where(input[type=checkbox],input[type=radio]){accent-color:var(--green-d)}
+
   /* buttons */
-  .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;width:100%;
-    background:var(--green);color:var(--ink-deep);font-weight:700;font-size:16px;border-radius:14px;
-    padding:15px 18px;transition:transform .05s, background .15s}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:50px;
+    background:var(--green);color:var(--ink-deep);font-family:var(--font-display);font-weight:700;font-size:16px;
+    letter-spacing:-.005em;line-height:1.2;text-align:center;text-decoration:none;border-radius:var(--r-md);
+    padding:13px 18px;box-shadow:inset 0 -2px 0 rgba(4,18,14,.16),var(--shadow-1);
+    transition:transform .12s var(--ease), background .15s, border-color .15s, box-shadow .15s}
   .btn:hover{background:var(--green-lift)}
-  .btn:active{transform:scale(.985)}
-  .btn:disabled{opacity:.5;pointer-events:none}
-  .btn.ghost{background:transparent;color:var(--green-d);border:1.5px solid var(--line)}
+  .btn:active{transform:translateY(1px);box-shadow:inset 0 0 0 rgba(4,18,14,0)}
+  .btn:disabled,.btn[aria-disabled="true"]{opacity:.5;pointer-events:none;box-shadow:none}
+  .btn.ghost{background:transparent;color:var(--green-d);border:1.5px solid #D9D2C3;box-shadow:none}
+  .btn.ghost:hover{background:rgba(14,59,49,.05);border-color:#C4BCAB}
   .btn.amber{background:var(--amber);color:var(--ink-deep)}
-  .btn.sm{width:auto;padding:10px 14px;font-size:14px;border-radius:11px}
-  .btn.danger{background:transparent;color:var(--danger);border:1.5px solid #E6C9BC}
+  .btn.amber:hover{background:#F4B356}
+  .btn.sm{width:auto;min-height:44px;padding:9px 14px;font-size:14px;border-radius:12px;flex-shrink:0}
+  .btn.danger{background:transparent;color:var(--danger);border:1.5px solid #E6C9BC;box-shadow:none}
+  .btn.danger:hover{background:#FBEFE9}
 
   /* fields */
   .field{margin-bottom:14px}
   .field label,.field-label{display:block;font-size:13px;font-weight:600;color:var(--muted);margin-bottom:6px}
   .field input,.field select,.field textarea{
-    width:100%;padding:14px;border:1.5px solid var(--line);border-radius:12px;background:#fff;color:var(--ink)}
-  .field input:focus,.field select:focus,.field textarea:focus{border-color:var(--green);box-shadow:0 0 0 3px rgba(20,83,66,.16)}
+    width:100%;padding:13px 14px;border:1.5px solid var(--line-strong);border-radius:12px;background:#fff;color:var(--ink);
+    transition:border-color .15s, box-shadow .15s}
+  /* A date box brings its own height, 2px more than the box beside it. */
+  :where(.field) :where(input:not([type=checkbox],[type=radio],[type=range],[type=file],[type=color],[type=hidden]),select){min-height:50px}
+  .field input:hover,.field select:hover,.field textarea:hover{border-color:#6F6C63}
+  .field input:focus,.field select:focus,.field textarea:focus{border-color:var(--green);box-shadow:0 0 0 3px rgba(23,147,111,.18)}
   .field input:focus-visible,.field select:focus-visible,.field textarea:focus-visible{outline:2px solid var(--green);outline-offset:1px}
-  .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  /* minmax(0,…): a date box does not go below its own width in a plain 1fr, and two of them ran off the sheet. */
+  .row2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  /* Half of a 320 px phone is too little for a date: the end of the year was cut off. */
+  @media (max-width:359.98px){ .row2:has(input[type=date]){grid-template-columns:minmax(0,1fr);gap:0} .row2:has(#anCook){grid-template-columns:minmax(0,1fr);gap:0} }
 
   /* teaching card */
   .teach{background:var(--amber-s);border:1px solid #EEDCBC;border-radius:14px;padding:14px 15px;margin:4px 0 18px;
@@ -55,22 +118,56 @@
   .teach h4{font-size:13.5px;color:#7A4E12;margin-bottom:3px;font-family:'Archivo'}
   .teach p{font-size:13px;color:#6E5427;margin:0}
 
-  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow)}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow)}
   .pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;
     padding:5px 10px;border-radius:999px;background:var(--soft);color:var(--muted)}
-  .chip{border:1.5px solid var(--line);background:#fff;border-radius:12px;padding:10px 12px;font-size:14px;
-    font-family:inherit;font-weight:500;color:var(--ink);text-align:center;transition:.12s;cursor:pointer}
-  .chip.on{border-color:var(--green);background:#DFF0E8;color:var(--green-d);font-weight:600}
+  /* A pill that is a button is a control, so it gets a control's height and an edge.
+     The label pills ("0 of 4 done") stay flat. */
+  button.pill{min-height:36px;padding:7px 13px;font-size:12.5px;background:var(--card);color:var(--ink);
+    border:1px solid var(--line);box-shadow:var(--shadow-1);transition:border-color .15s, background .15s;position:relative}
+  /* Small controls keep their size and get a taller area that answers a tap: 44px, the size a thumb needs. */
+  button.pill::after{content:"";position:absolute;inset:-4px 0}
+  button.pill:hover{border-color:#CFC8B9}
+  .chip{border:1.5px solid var(--line);background:#fff;border-radius:12px;padding:10px 12px;font-size:14px;min-height:44px;
+    font-family:inherit;font-weight:500;color:var(--ink);text-align:center;transition:border-color .12s, background .12s, color .12s;cursor:pointer}
+  .chip:hover{border-color:#CFC8B9}
+  .chip.on{border-color:var(--green);background:var(--green-pale);color:var(--green-d);font-weight:600;
+    box-shadow:inset 0 0 0 1px var(--green)}
   .chipgrid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
   .chipgrid.two{grid-template-columns:1fr 1fr}
-  .chip .sub{display:block;font-size:10px;font-weight:500;opacity:.68;margin-top:2px;line-height:1.25}
-  .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:104px;background:var(--ink);color:#fff;
-    padding:12px 18px;border-radius:12px;font-size:14px;font-weight:500;z-index:60;box-shadow:var(--shadow);
-    max-width:90%;text-align:center}
+  /* Boxes in one row are as tall as the tallest of them. The words of the shorter ones stood at their top. */
+  .chipgrid > .chip{display:flex;flex-direction:column;justify-content:center}
+  /* On the smallest phones "Gymnastics" or "consistency" in a third column ran over the margin to the edge of the
+     screen. A grid of three short words says so itself. */
+  @media (max-width:359.98px){ .chipgrid{grid-template-columns:1fr 1fr} }
+  .chip .sub{display:block;font-size:10.5px;font-weight:500;opacity:.78;margin-top:2px;line-height:1.25}
+  .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(92px + env(safe-area-inset-bottom));
+    background:var(--pine-900);color:var(--paper);
+    padding:12px 18px;border-radius:14px;font-size:14px;font-weight:600;z-index:95;box-shadow:var(--shadow-3);
+    max-width:min(90%,420px);text-align:center;animation:ppToast .22s var(--ease)}
+  @keyframes ppToast{from{opacity:0;transform:translate(-50%,10px)}to{opacity:1;transform:translate(-50%,0)}}
   .err{color:var(--danger);font-size:13px;margin-top:8px;min-height:16px}
+  .err:not(:empty){margin-bottom:12px}      /* the words sat right on the button under them */
   .spinner{width:18px;height:18px;border:2.5px solid rgba(4,18,14,.25);border-top-color:var(--ink-deep);border-radius:50%;
     animation:spin .7s linear infinite;display:inline-block}
   @keyframes spin{to{transform:rotate(360deg)}}
+  /* Movement is decoration here, never information, so a visitor who asked their
+     device for less of it gets none. The spinner is the one exception: a stopped
+     spinner reads as a hang, so it keeps turning, slowly. */
+  @media (prefers-reduced-motion:reduce){
+    *,*::before,*::after{animation-duration:.01ms !important;animation-iteration-count:1 !important;
+      transition-duration:.01ms !important;scroll-behavior:auto !important}
+    .spinner{animation-duration:1.6s !important;animation-iteration-count:infinite !important}
+    #screen:empty::before{animation-duration:1.6s,.01s !important;animation-iteration-count:infinite,1 !important}
+  }
+  /* A section still being read. Nothing for the first half second, so a quick one does not flicker, then a spinner.
+     On a slow connection it was a blank page above the tab bar. */
+  #screen:empty::before{content:"";display:block;width:26px;height:26px;margin:32vh auto 0;border:3px solid rgba(4,18,14,.16);
+    border-top-color:var(--green-d);border-radius:50%;opacity:0;animation:spin .8s linear infinite,screenWait .01s .5s forwards}
+  @keyframes screenWait{to{opacity:1}}
+  /* And a page still being read: the same ring. It was painted grey all the way round, so it never looked as if it
+     turned. */
+  .center-screen>.spinner{width:26px;height:26px;border-width:3px;border-color:rgba(4,18,14,.16);border-top-color:var(--green-d)}
   .center-screen{min-height:100dvh;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:14px;color:var(--muted)}
 
   /* progress dots */
@@ -157,7 +254,8 @@
   .ow-queued{font-size:12.5px;color:var(--muted);background:var(--soft);border-radius:10px;
     padding:9px 12px;margin:12px 0 0}
   .owsend{font-size:12px;font-weight:700;color:var(--green-d);background:#DFF0E8;
-    border-radius:8px;padding:5px 9px;margin-left:6px}
+    border-radius:8px;padding:5px 9px;margin-left:6px;position:relative}
+  .owsend::after{content:"";position:absolute;inset:-10px 0}
   .owsend:disabled{opacity:.6}
   .ow-fail{max-width:400px;margin:0 auto;padding-top:64px;text-align:center}
   .ow-glyph{font-size:34px;margin-bottom:14px}
@@ -170,37 +268,77 @@
   .ow-acts{display:grid;gap:10px;margin-top:22px}
 
   /* bottom nav */
-  .nav{position:fixed;bottom:0;left:0;right:0;max-width:480px;margin:0 auto;background:#fff;
-    border-top:1px solid var(--line);display:flex;padding:8px 6px calc(8px + env(safe-area-inset-bottom));z-index:40}
-  .nav button{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;color:var(--muted);font-size:10.5px;font-weight:600;padding:5px 0}
-  .nav button.on{color:var(--green-d)}
-  .nav svg{width:22px;height:22px}
+  /* Each tab is a 52px target. The active one is marked three ways, not by colour
+     alone: a tinted lozenge behind the icon, a heavier label and aria-current. */
+  .nav{position:fixed;bottom:0;left:0;right:0;max-width:480px;margin:0 auto;background:rgba(255,255,255,.94);
+    -webkit-backdrop-filter:saturate(160%) blur(14px);backdrop-filter:saturate(160%) blur(14px);
+    border-top:1px solid var(--line);display:flex;padding:6px 6px calc(6px + env(safe-area-inset-bottom));z-index:40}
+  /* A coach has no tabs, and had an empty strip along the bottom of the phone. */
+  @media (max-width:767.98px){ .nav:not(:has(button)){display:none} }
+  .nav button{flex:1;min-width:0;min-height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:2px;color:var(--muted);font-size:11px;font-weight:600;padding:3px 0;border-radius:12px}
+  .nav button.on{color:var(--green-d);font-weight:700}
+  .nav svg{width:24px;height:24px;box-sizing:content-box;padding:3px 16px;border-radius:999px;transition:background .18s}
+  .nav button.on svg{background:var(--green-pale)}
 
   /* app top bar */
-  .top{display:flex;align-items:center;justify-content:space-between;padding:16px 18px 8px}
-  .top .who{display:flex;align-items:center;gap:11px}
-  .avatar{width:44px;height:44px;border-radius:13px;background:linear-gradient(135deg,var(--green),var(--green-d));
-    color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-family:'Archivo';font-size:18px}
-  .top .who h3{font-size:17px}
-  .top .who span{font-size:12.5px;color:var(--muted)}
+  .top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 18px 10px}
+  .top .who{display:flex;align-items:center;gap:12px;min-width:0}
+  .top .who>div:last-child{min-width:0}
+  .top>div:last-child{flex:0 0 auto}
+  .top>.pill{white-space:nowrap;flex:0 0 auto}
+  .avatar{width:46px;height:46px;flex:0 0 46px;border-radius:15px;background:linear-gradient(135deg,var(--green),var(--green-d));
+    color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-family:var(--font-display);font-size:19px;
+    box-shadow:0 0 0 2px rgba(255,255,255,.9),0 6px 14px -6px rgba(4,18,14,.5)}
+  .avatar.sm{width:30px;height:30px;flex-basis:30px;border-radius:9px;font-size:14px}
+  /* One child in the list of children; the one on screen has the tick. */
+  .kidopt{margin-bottom:8px;justify-content:flex-start;text-align:left}
+  .kidopt .kidname{flex:1;min-width:0;overflow-wrap:anywhere}
+  .kidopt.on{border-color:var(--green);background:#EAF4EF}
+  .kidopt>svg{width:20px;height:20px;flex:0 0 20px}
+  .top .who h3{font-size:19px;letter-spacing:-.022em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .top .who span{display:block;font-size:12.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  /* Account and settings, from every screen. Log out used to sit here, one mis-tap
+     from the athlete switcher on a shared family phone; it lives in Account now. */
+  .top-acct{width:44px;height:44px;flex:0 0 44px;border-radius:13px;background:var(--card);color:var(--green-d);
+    border:1px solid var(--line);box-shadow:var(--shadow-1);display:grid;place-items:center;transition:border-color .15s}
+  .top-acct:hover{border-color:#CFC8B9}
+  .top-acct svg{width:20px;height:20px}
 
   /* Mono eyebrow labels — the cheapest change that makes the app read as designed. */
-  .sec-title{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:11px;font-weight:500;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin:22px 2px 10px}
+  .sec-title{font-family:var(--font-mono);font-size:11px;font-weight:500;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin:24px 2px 10px}
   .section-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  /* A section title that shares its line with a button ("This week · Change schedule", "Measurements · Record").
+     The title's own top margin was the only space above the row, and the button is taller than the title, so the
+     button sat 2px under the card above it. The row carries the space instead, and the title sits level with it.
+     Thirteen screens write this row the same way, which is what the attribute selector matches. */
+  div[style*="justify-content:space-between"]:has(> .sec-title),.section-head:has(> .sec-title){margin:22px 0 10px;gap:10px;min-height:44px}
+  div[style*="justify-content:space-between"]:has(> .sec-title) > .sec-title,.section-head > .sec-title{margin-top:0;margin-bottom:0}
 
   /* The four parent jobs stay visible across the product. This is a context map rather
-     than another tab bar: each label explains how work in one screen feeds the next. */
-  .playbook-path{display:grid;grid-template-columns:repeat(auto-fit,minmax(72px,1fr));gap:6px;margin:0 0 14px}
-  .playbook-path button{min-width:0;display:flex;align-items:center;gap:7px;text-align:left;padding:9px 8px;
-    border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.72);color:var(--muted)}
+     than another tab bar: each label explains how work in one screen feeds the next.
+     Drawn as one segmented track so it reads as a single control, and laid out in equal
+     columns that may shrink: the old auto-fit grid let the fourth step run off a 375px
+     screen. Below 430px the step number and the second line come off so the label fits. */
+  .playbook-path{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:4px;margin:0 0 14px;padding:4px;
+    background:rgba(255,255,255,.78);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow-1)}
+  .playbook-path button{min-width:0;min-height:44px;display:flex;align-items:center;justify-content:center;gap:8px;
+    text-align:left;padding:6px 8px;border-radius:12px;color:var(--muted);transition:background .15s, color .15s}
   .playbook-path button i{width:22px;height:22px;flex:0 0 22px;border-radius:50%;display:grid;place-items:center;
-    background:var(--soft);font-style:normal;font-size:10px;font-weight:800}
-  .playbook-path button span{min-width:0;font-family:'Archivo';font-size:11.5px;font-weight:750;line-height:1.1}
-  .playbook-path button small{display:block;font-family:'Public Sans';font-size:9.5px;font-weight:500;margin-top:3px;color:var(--muted)}
-  .playbook-path button.on{background:var(--green-d);border-color:var(--green-d);color:#fff;box-shadow:var(--shadow)}
+    background:var(--soft);font-family:var(--font-display);font-style:normal;font-size:10.5px;font-weight:800}
+  .playbook-path button span{min-width:0;font-family:var(--font-display);font-size:13px;font-weight:700;line-height:1.1;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .playbook-path button small{display:block;font-family:var(--font-body);font-size:10.5px;font-weight:500;margin-top:3px;
+    color:var(--muted);overflow:hidden;text-overflow:ellipsis}
+  .playbook-path button:hover{background:rgba(17,26,21,.05)}
+  .playbook-path button.on{background:var(--green-d);color:#fff;box-shadow:var(--shadow-1)}
   .playbook-path button.on i{background:var(--amber);color:var(--ink-deep)}
-  .playbook-path button.on small{color:rgba(255,255,255,.7)}
-  .playbook-path button:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+  .playbook-path button.on small{color:rgba(255,255,255,.78)}
+  .playbook-path button:focus-visible{outline:2.5px solid var(--focus);outline-offset:2px}
+  @media (max-width:429.98px){
+    .playbook-path button{padding:6px 4px}
+    .playbook-path button i,.playbook-path button small{display:none}
+  }
 
   .connection-card{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-top:14px;
     padding:15px 16px;border-radius:15px;background:linear-gradient(135deg,#EAF3F0,#fff);border:1px solid #CFE3DC;cursor:pointer}
@@ -213,7 +351,7 @@
   .journey-bridge{display:grid;grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:8px;margin-bottom:14px}
   .journey-bridge>div{min-width:0;background:#fff;border:1px solid var(--line);border-radius:13px;padding:11px 10px}
   .journey-bridge span,.journey-bridge small{display:block;color:var(--muted);font-size:10.5px}
-  .journey-bridge b{display:block;font-family:'Archivo';font-size:20px;margin:3px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .journey-bridge b{display:block;font-family:'Archivo';font-size:clamp(17px,5vw,20px);line-height:1.2;margin:3px 0;overflow-wrap:anywhere}
   .journey-bridge b.text-value{font-size:13px;line-height:1.25;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 
   .scan-readiness{display:flex;gap:12px;align-items:flex-start;background:#EAF3F0;border:1px solid #CFE3DC;border-radius:15px;padding:14px 15px;margin-bottom:8px}
@@ -232,13 +370,16 @@
   .schedule-choice i{font-style:normal;font-size:19px;color:var(--muted)}.schedule-choice:focus-visible{outline:2px solid var(--green);outline-offset:2px;border-radius:8px}
 
   /* week list */
-  .day{display:flex;gap:12px;padding:14px;border-radius:14px;border:1px solid var(--line);background:#fff;margin-bottom:10px;align-items:center}
+  .day{display:flex;gap:12px;padding:14px;border-radius:16px;border:1px solid var(--line);background:#fff;margin-bottom:10px;align-items:center;
+    box-shadow:var(--shadow-1)}
   .day .d{flex:0 0 auto;width:46px;text-align:center}
   .day .d b{display:block;font-family:'Archivo';font-size:15px;color:var(--ink)}
   .day .d span{font-size:11px;color:var(--muted);text-transform:uppercase}
   .day .body{flex:1;min-width:0}
-  .day .body h4{font-size:14.5px;margin-bottom:2px}
-  .day .body p{font-size:12.5px;color:var(--muted);margin:0}
+  .day .body h4{font-size:15px;margin-bottom:2px}
+  .day .body p{font-size:13px;color:var(--muted);margin:0;line-height:1.4}
+  /* The exercises of a workout stood in the browser's own size, larger than the name of the workout over them. */
+  .adult-exercises{margin:6px 0 0;padding-left:16px;font-size:13px;line-height:1.5}
   /* Tapping a day row ticks it off; the task NAME is the one part that opens the
      how-to. That only works if the name reads as tappable, so it carries a dotted
      underline — the row has no other affordance competing with it. */
@@ -249,14 +390,23 @@
   /* A completed row already carries a line-through from the parent h4; a second
      underline on top of it just reads as noise. */
   .day.is-done .tasklink{text-decoration-line:none}
-  .tag{font-size:10.5px;font-weight:700;padding:3px 8px;border-radius:7px;text-transform:uppercase;letter-spacing:.03em}
+  /* Between the day and its badge a small phone left the words 70px: "Gymnasti-cs", and one line of text over six.
+     There the badge goes under the words. */
+  @media (max-width:374.98px){
+    .day{flex-wrap:wrap}
+    .day > .d ~ .body{flex:1 1 calc(100% - 98px)}
+    .day > .d ~ .tag{margin:-4px 0 0 98px}
+    .adult-item > .body{flex:1 1 calc(100% - 40px)}
+    .adult-item > .btn{margin:-4px 0 0 40px}
+  }
+  .tag{flex:0 0 auto;font-size:10.5px;font-weight:700;padding:4px 8px;border-radius:7px;text-transform:uppercase;letter-spacing:.04em;white-space:nowrap}
   .t-train{background:#DFF0E8;color:#0E3B31} .t-game{background:#FBE3D6;color:#8E3F22}
   .t-gym{background:#EFEAF7;color:#5a3d8a} .t-rest{background:#ECE8DD;color:#5D5A50}
   .t-practice{background:#DEEAF4;color:#2A5F97}
 
   /* Mono eyebrow on a coloured surface — inherits its colour from the parent. */
   .k-mono{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:11px;font-weight:500;
-    letter-spacing:.12em;text-transform:uppercase;opacity:.85}
+    letter-spacing:.12em;text-transform:uppercase}
 
   /* Weeks-in-a-row, in the top bar. Counted in WEEKS on purpose — see weekStreak().
      A day counter would make a rest day read as a broken streak. */
@@ -268,22 +418,24 @@
 
   /* Today card — the one thing that matters right now, lifted out of the seven-row list.
      A parent opening this on a Tuesday morning shouldn't have to find their own day. */
-  .today{background:var(--pine-900);color:var(--paper);border-radius:18px;padding:17px 17px 15px;
+  .today{background:var(--pine-900);color:var(--paper);border-radius:var(--r-lg);padding:18px 18px 16px;
     position:relative;overflow:hidden;margin:0 0 14px;box-shadow:0 10px 26px -14px rgba(4,18,14,.7)}
   .today .k{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:11px;font-weight:500;
     letter-spacing:.14em;text-transform:uppercase;color:var(--amber);position:relative}
-  .today h3{font-size:19px;font-weight:800;margin:7px 0 3px;position:relative}
-  .today p{font-size:13px;color:rgba(246,242,233,.7);margin:0;position:relative;line-height:1.5}
+  .today h3{font-size:21px;font-weight:800;margin:7px 0 3px;position:relative}
+  .today p{font-size:13.5px;color:rgba(246,242,233,.76);margin:0;position:relative;line-height:1.5}
   .today .acts{display:flex;gap:8px;align-items:center;margin-top:13px;position:relative;flex-wrap:wrap}
   .today .acts .btn.sm{flex:0 0 auto}
-  .today .ghostlink{background:transparent;border:1.5px solid rgba(246,242,233,.24);color:var(--paper);
-    font-family:'Archivo';font-weight:700;font-size:14px;padding:9px 13px;border-radius:11px}
+  .today .ghostlink{background:transparent;border:1.5px solid rgba(246,242,233,.3);color:var(--paper);
+    font-family:var(--font-display);font-weight:700;font-size:14px;min-height:42px;padding:9px 14px;border-radius:12px}
   .today .ghostlink:hover{border-color:rgba(246,242,233,.5)}
   .today .doneflag{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:#7FE3BE}
   /* Rest day owns the whole card and offers nothing to complete. This is the screen
      that proves the product means what it says about rest, so it gets the loud colour
      the training days don't. */
   .today.rest{background:var(--amber);color:var(--ink-deep);box-shadow:0 10px 26px -16px rgba(158,105,20,.8)}
+  /* The green ring disappears on amber (1.8:1); on the rest card it is drawn in ink. */
+  .today.rest :focus-visible{outline-color:var(--ink-deep)}
   .today.rest .k{color:var(--green-d)}
   .today.rest h3{font-size:23px}
   .today.rest p{color:#3A2F12}
@@ -293,19 +445,24 @@
 
   /* Tick a day straight from the list. Rest and moved days show a static glyph — there
      is nothing to complete, and a disabled-looking checkbox would suggest otherwise. */
-  .chk{flex:0 0 auto;width:28px;height:28px;border-radius:50%;border:1.5px solid var(--line);
-    background:#fff;color:var(--ink-deep);font-size:14px;font-weight:700;line-height:1;
-    display:flex;align-items:center;justify-content:center;transition:.14s}
+  .chk{flex:0 0 auto;width:28px;height:28px;border-radius:50%;border:1.5px solid var(--line-strong);
+    background:#fff;color:var(--ink-deep);font-size:14px;font-weight:700;line-height:1;position:relative;
+    display:flex;align-items:center;justify-content:center;transition:border-color .14s, background .14s}
+  /* Drawn at 28px, hit at 46px: the ring stays the quiet mark it was designed as, and a
+     thumb no longer has to find it exactly. Only the button gets the larger target. */
+  button.chk::after{content:'';position:absolute;inset:-9px;border-radius:50%}
   .chk:hover{border-color:var(--green)}
   .chk.on{background:var(--green);border-color:var(--green)}
   .chk.static{border-style:dashed;color:var(--muted);font-size:12px;background:transparent}
   .chk.static.rest{font-family:'JetBrains Mono',ui-monospace,monospace;font-weight:500}
-  .day.is-today{border-color:var(--green);box-shadow:0 0 0 2px #E9F1EF}
+  .day.is-today{border-color:var(--green);box-shadow:0 0 0 3px rgba(23,147,111,.14)}
   /* A completed day sinks; it does not disappear. */
-  .day.is-done{background:#FBFAF7;opacity:.72}
-  .day.is-done .body h4{text-decoration:line-through;text-decoration-color:var(--line)}
+  /* Done is said by the tick, the struck-through title and the quieter card. It used to fade the whole row to
+     72%, which took the second line under 3.3:1 on the day a parent most wants to read back what was done. */
+  .day.is-done{background:#FBFAF7}
+  .day.is-done .body h4{color:var(--muted);text-decoration:line-through;text-decoration-color:var(--line-strong)}
   /* No red anywhere in this app. A day that got away is grey and says where it went. */
-  .day.is-moved{background:transparent;border-style:dashed}
+  .day.is-moved{background:transparent;border-style:dashed;box-shadow:none}
   .day.is-moved .body h4{color:var(--muted);font-weight:600}
   .t-moved{background:#ECE8DD;color:#5D5A50}
 
@@ -313,7 +470,7 @@
      extra lists under the week were the reason the week itself got scrolled past. */
   .refbar{display:flex;gap:11px;align-items:center;background:var(--card);border:1px solid var(--line);
     border-radius:14px;box-shadow:var(--shadow);padding:13px 14px;margin-top:18px;cursor:pointer}
-  .refbar .gi{width:34px;height:34px;border-radius:10px;background:var(--soft);display:flex;
+  .refbar .gi{width:38px;height:38px;border-radius:12px;background:var(--soft);display:flex;
     align-items:center;justify-content:center;font-size:16px;flex:0 0 auto}
   .refbar .gt{flex:1;min-width:0}
   .refbar .gt b{font-size:14px;display:block}
@@ -345,9 +502,11 @@
      7.9s and an 8.1s dash would look identical, which is the whole point missed. */
   .mtrend{padding:14px 0;border-bottom:1px solid var(--line)}
   .mtrend:first-child{padding-top:2px} .mtrend:last-child{border-bottom:none;padding-bottom:2px}
+  /* The label about the change goes under a long name when there is no room beside it. The reading stays in one piece. */
   .mt-h{display:flex;align-items:center;gap:8px}
+  .mt-n{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-width:0;padding-bottom:2px}
   .mt-h b{font-size:14px;font-family:'Archivo';font-weight:700}
-  .mt-v{margin-left:auto;font-family:'Archivo';font-weight:800;font-size:19px}
+  .mt-v{margin-left:auto;white-space:nowrap;font-family:'Archivo';font-weight:800;font-size:19px}
   .bars{display:flex;align-items:flex-end;gap:5px;height:40px;margin:11px 0 5px}
   .bars i{flex:1;background:var(--line);border-radius:4px 4px 2px 2px;min-height:6px}
   .bars i.on{background:var(--green)}
@@ -359,8 +518,8 @@
 
   /* ---- Activity: a route with a sticky action ---- */
   .act-top{display:flex;align-items:center;gap:12px;padding:14px 18px 4px}
-  .iconbtn{width:38px;height:38px;border-radius:12px;background:var(--soft);color:var(--ink);
-    font-size:18px;line-height:1;display:flex;align-items:center;justify-content:center;flex:0 0 auto}
+  .iconbtn{width:44px;height:44px;border-radius:14px;background:var(--soft);color:var(--ink);
+    font-size:18px;line-height:1;display:flex;align-items:center;justify-content:center;flex:0 0 auto;transition:background .15s}
   .iconbtn:hover{background:var(--line)}
   .act-title{font-size:28px;font-weight:900;letter-spacing:-.028em;line-height:1.08;margin:8px 0 0}
   .act-chips{display:flex;flex-wrap:wrap;gap:7px;margin-top:11px}
@@ -389,7 +548,8 @@
   .act-loop figcaption{display:flex;align-items:center;gap:10px;margin-top:9px}
   .act-loop figcaption span{flex:1;font-size:12px;color:var(--muted);line-height:1.4}
   .slowbtn{flex:0 0 auto;font-size:12.5px;font-weight:600;color:var(--green-d);background:var(--soft);
-    border-radius:9px;padding:7px 11px}
+    border-radius:9px;padding:7px 11px;position:relative}
+  .slowbtn::after{content:"";position:absolute;inset:-7px 0}
   .slowbtn.on{background:#DFF0E8}
   /* State 2 — step stills. The third frame is the MISTAKE; showing wrong beside right
      is what actually teaches, so it is marked rather than hidden. */
@@ -409,12 +569,13 @@
   .act-ask b{display:block;font-family:'Archivo';font-size:14.5px;font-weight:700}
   .act-ask span{display:block;font-size:12.5px;color:var(--muted);line-height:1.5;margin:4px 0 10px}
   .act-ask a{display:inline-block;font-size:13px;font-weight:700;color:var(--green-d);
-    border:1.5px solid var(--line);border-radius:10px;padding:8px 13px;text-decoration:none}
+    border:1.5px solid var(--line);border-radius:10px;padding:8px 13px;text-decoration:none;position:relative}
+  .act-ask a::after{content:"";position:absolute;inset:-5px 0}
 
   /* ---- Log a game: fifteen seconds in a parking lot ---- */
   .lg-head{display:flex;align-items:center;gap:10px;margin:-4px 0 16px}
   .lg-head h3{flex:1;font-size:19px;margin:0}
-  .lg-head .iconbtn{width:34px;height:34px;border-radius:10px;font-size:16px}
+  .lg-head .iconbtn{width:44px;height:44px;border-radius:12px;font-size:16px}
   .lg-step{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:10px;font-weight:500;
     letter-spacing:.1em;text-transform:uppercase;color:var(--muted);flex:0 0 auto}
   /* What the plan already knows, stated once, with a way to disagree. */
@@ -425,30 +586,38 @@
   .lg-plan b{display:block;font-family:'Archivo';font-size:14px;font-weight:700}
   .lg-plan span{display:block;font-size:12px;color:var(--muted);line-height:1.4}
   .lg-plan .btn{flex:0 0 auto}
-  /* Steppers, not number inputs. A numeric keypad with cold hands in a car park is the
-     wrong control — two taps is right, and it can't produce a nonsense value. */
+  /* Steppers first: a numeric keypad with cold hands in a car park is the wrong control, and two
+     taps is right. The number between them can be typed as well, for a sport that scores in the forties. */
   .lg-scores{display:flex;align-items:flex-end;gap:10px;margin:6px 0 4px}
   .lg-side{flex:1;min-width:0;text-align:center}
   .lg-side .who{display:block;font-size:12px;color:var(--muted);margin-bottom:7px;
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .stepper{display:flex;align-items:center;gap:4px;background:var(--soft);border-radius:14px;padding:5px}
-  .stepper button{flex:0 0 38px;height:38px;border-radius:10px;background:#fff;border:1px solid var(--line);
+  .stepper button{flex:0 0 44px;height:44px;border-radius:12px;background:#fff;border:1px solid var(--line-strong);
     font-size:17px;line-height:1;color:var(--ink);font-weight:600}
   .stepper button:active{background:var(--line)}
-  .stepper b{flex:1;font-family:'Archivo';font-weight:800;font-size:24px;line-height:1}
+  .stepper input{flex:1;width:0;min-width:0;min-height:40px;padding:0;border:0;border-bottom:2px solid var(--line-strong);border-radius:0;
+    background:none;text-align:center;font-family:'Archivo';font-weight:800;font-size:24px;line-height:1}
+  .stepper input::placeholder{color:var(--ink)}
+  .stepper input:focus{background:#fff;border-color:var(--green)}
   .lg-vs{font-size:17px;color:var(--muted);padding-bottom:16px}
+  /* Side by side, a small phone leaves no room for the score between its two buttons: 11 px of it at 320. */
+  @media (max-width:374px){
+    .lg-scores{flex-direction:column;align-items:stretch}
+    .lg-side{flex:none;display:flex;align-items:center;gap:12px;text-align:left}
+    .lg-side .who{flex:1;min-width:0;margin:0;font-size:14px;color:var(--ink)}
+    .lg-side .stepper{flex:0 0 172px}
+    .lg-vs{display:none}
+  }
   .lg-result{text-align:center;font-family:'Archivo';font-weight:800;font-size:14px;
     color:var(--green-d);margin:2px 0 10px;min-height:18px}
   /* Stat chips come from the sport and position — nobody should be inventing key/value
      pairs in a parking lot. */
-  .lg-stats{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-  .lg-stat{display:flex;align-items:center;gap:8px;border:1.5px solid var(--line);border-radius:12px;
-    background:#fff;padding:9px 11px}
-  .lg-stat span{flex:1;font-size:12.5px;color:var(--muted);min-width:0;
-    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .lg-stat input{width:52px;flex:0 0 52px;border:none;background:var(--soft);border-radius:8px;
-    padding:7px 8px;text-align:center;font-family:'Archivo';font-weight:700;font-size:15px}
-  .lg-stat input:focus{outline:2px solid var(--green);outline-offset:1px}
+  .lg-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 10px}
+  /* Its name above the box, as everywhere else. Beside it, a small phone cut "Completions" short and a swim time did not
+     fit in the box. */
+  .lg-stat span{display:block;margin-bottom:6px;font-size:13px;font-weight:600;color:var(--muted)}
+  .lg-stat input{font-family:'Archivo';font-weight:700}
   /* A toast wastes the best moment in the app. */
   .lg-saved{text-align:center;padding:8px 0 2px}
   .lg-saved .tick{width:52px;height:52px;border-radius:15px;background:#DFF0E8;color:var(--green-d);
@@ -459,9 +628,32 @@
   /* goal + measure rows */
   .grow{display:flex;gap:11px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
   .grow:last-child{border-bottom:none}
-  .grow .gi{width:34px;height:34px;border-radius:10px;background:var(--soft);display:flex;align-items:center;justify-content:center;font-size:16px}
-  .grow .gt{flex:1}.grow .gt b{font-size:14px;display:block}.grow .gt span{font-size:12px;color:var(--muted)}
-  .mrow{display:flex;justify-content:space-between;padding:11px 0;border-bottom:1px solid var(--line);font-size:14px}
+  .grow .gi{width:38px;height:38px;flex:0 0 38px;border-radius:12px;background:var(--soft);display:flex;align-items:center;justify-content:center;font-size:16px}
+  /* The title-and-line pair reads the same wherever it is used. Outside a row it had no size of its own and
+     fell back to body text, 16px under a 16px title. */
+  .gt b{font-size:14px;display:block}.gt span{font-size:12.5px;color:var(--muted);line-height:1.45}
+  .grow .gt{flex:1;min-width:0}.grow .gt b{font-size:14px;display:block}.grow .gt span{font-size:12.5px;color:var(--muted)}
+  /* A row with two actions (a pending invite: Copy, Revoke) left the words a 100px column on a phone, five
+     lines deep. There the actions go under the words, lined up with them. */
+  @media (max-width:520px){
+    .grow:has(> .btn ~ .btn){flex-wrap:wrap;row-gap:10px}
+    .grow:has(> .btn ~ .btn) > .gt{flex:1 1 calc(100% - 49px)}
+    .grow:has(> .btn ~ .btn) > .gt + .btn{margin-left:49px}
+  }
+  /* One long action does the same to the narrowest phones: "Connec-ted coach", one word to a line, beside Remove access. */
+  @media (max-width:389.98px){
+    .grow:has(> [data-revoke-access]){flex-wrap:wrap;row-gap:10px}
+    .grow:has(> [data-revoke-access]) > .gt{flex:1 1 calc(100% - 49px)}
+    .grow > [data-revoke-access]{margin-left:49px}
+  }
+  /* A label and what it says, or a line and its button. Both get the width they need, and where there is not enough
+     the longer one gives way. As a flex row both gave way together: a long name broke "Household" and "Rename" in two. */
+  .mrow{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,auto);justify-content:space-between;align-items:baseline;gap:14px;padding:12px 0;border-bottom:1px solid var(--line);font-size:14px}
+  .mrow>b{text-align:right;min-width:0;overflow-wrap:anywhere}
+  .mrow .btn{overflow-wrap:normal}
+  /* What is set, under its name, beside the button that changes it: a long name or address has the row to itself. */
+  .mrow.said{align-items:center}.mrow.said>span>b{display:block}
+  .mrow.said small{display:block;color:var(--muted);font-size:12px;line-height:1.4}
   .mrow:last-child{border-bottom:none}.mrow b{font-family:'Archivo'}
   .mrow:not(.scan-history-row)>span{min-width:0}
   .mrow:not(.scan-history-row)>span>b+small{display:block;color:var(--muted);font-size:12px;font-weight:400;line-height:1.4;margin-top:2px}
@@ -471,12 +663,25 @@
   .navrow{display:flex;gap:11px;align-items:center;padding:13px 0;border-bottom:1px solid var(--line);
     cursor:pointer;min-height:56px}
   .navrow:first-child{padding-top:2px} .navrow:last-child{border-bottom:none;padding-bottom:2px}
-  .navrow .gi{width:34px;height:34px;border-radius:10px;background:var(--soft);display:flex;
+  .navrow .gi{width:38px;height:38px;border-radius:12px;background:var(--soft);display:flex;
     align-items:center;justify-content:center;font-size:16px;flex:0 0 auto}
+  /* One icon family. ppIcon() in js/core.js draws these; the tile supplies the colour. */
+  .gi svg,.teach .ic svg,.jrn-empty .rows i svg,.mcard .mi svg,.scan-ready-icon svg{width:20px;height:20px;display:block}
+  .bs-promise .tick svg{width:15px;height:15px;display:block}
+  .lg-saved .tick svg{width:26px;height:26px;display:block}
+  .roview i{display:inline-flex}.roview i svg{width:16px;height:16px;display:block}
+  .gi{color:var(--green-d)}
+  .navrow:hover .gi,.refbar:hover .gi{background:var(--green-pale)}
   .navrow .gt{flex:1;min-width:0}
   .navrow .gt b{font-size:14px;display:block}
-  .navrow .gt span{font-size:12px;color:var(--muted);display:block;line-height:1.4}
-  .navrow i{font-style:normal;color:var(--muted);font-size:18px;flex:0 0 auto}
+  .navrow .gt span{font-size:12.5px;color:var(--muted);display:block;line-height:1.4}
+  .navrow i,.opens>i{font-style:normal;color:var(--muted);font-size:18px;flex:0 0 auto}
+  /* A whole card that goes somewhere. */
+  .card.opens{display:flex;align-items:center;gap:12px;width:100%;margin-bottom:10px;text-align:left;cursor:pointer}
+  .opens>span{flex:1;min-width:0;overflow-wrap:anywhere}
+  .opens b{display:block;font-size:15px}
+  .opens small{display:block;margin-top:2px;font-size:12.5px;line-height:1.4;color:var(--muted)}
+  .opens>.end{flex:0 1 auto;max-width:45%;text-align:right} .opens>.end b{font-size:13px}
   .navrow:focus-visible{outline:2px solid var(--green);outline-offset:2px;border-radius:10px}
   .navrow.danger .gt b{color:var(--danger)}
   .navrow.danger .gi{background:#F7E7E0}
@@ -488,8 +693,9 @@
   .tgl .gt{flex:1;min-width:0}
   .tgl .gt b{font-size:14px;display:block}
   .tgl .gt span{font-size:12px;color:var(--muted);display:block;line-height:1.4}
-  .sw{flex:0 0 auto;width:50px;height:30px;border-radius:999px;background:var(--line);
+  .sw{flex:0 0 auto;width:50px;height:30px;border-radius:999px;background:var(--line-strong);
     position:relative;transition:background .18s;border:none;padding:0}
+  .sw::after{content:"";position:absolute;inset:-7px 0}
   .sw i{position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;
     box-shadow:0 1px 3px rgba(28,27,24,.3);transition:transform .18s}
   .sw.on{background:var(--green)}
@@ -513,20 +719,31 @@
     color:var(--muted);font-size:14px;font-weight:500;padding:22px 0 8px}
   .logout-plain:hover{color:var(--ink)}
 
-  .modal-bg{position:fixed;inset:0;background:rgba(28,27,24,.5);z-index:70;display:flex;align-items:flex-end;justify-content:center}
-  .sheet{background:#fff;width:100%;max-width:480px;border-radius:20px 20px 0 0;padding:20px 18px calc(22px + env(safe-area-inset-bottom));max-height:88dvh;overflow:auto}
+  .modal-bg{position:fixed;inset:0;background:rgba(11,31,26,.56);z-index:70;display:flex;align-items:flex-end;justify-content:center;
+    -webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px);animation:ppFade .18s ease-out}
+  .sheet{background:#fff;width:100%;max-width:480px;border-radius:var(--r-xl) var(--r-xl) 0 0;padding:20px 18px calc(22px + env(safe-area-inset-bottom));
+    max-height:88dvh;overflow:auto;overscroll-behavior:contain;scroll-padding-top:44px;scrollbar-width:thin;scrollbar-color:#B9C6C0 transparent;box-shadow:0 -18px 50px -22px rgba(4,18,14,.5);animation:ppSheet .26s var(--ease)}
+  @keyframes ppFade{from{opacity:0}to{opacity:1}}
+  @keyframes ppSheet{from{transform:translateY(22px);opacity:.5}to{transform:none;opacity:1}}
   /* On a phone a bottom sheet is right — it sits under the thumb and matches how every
      other app behaves. On a larger screen there is no thumb and no reason to pin content
      to the bottom edge, so it becomes a centred dialog. The breakpoint is the same 480px
      the sheet is already capped at, i.e. the point where it stops filling the width. */
   @media (min-width:600px) and (min-height:520px){
     .modal-bg{align-items:center}
-    .sheet{border-radius:20px;padding-bottom:22px;max-height:82dvh;
-           box-shadow:0 24px 60px rgba(28,27,24,.28)}
-    .sheet .grab{display:none}   /* a drag handle implies a sheet you can swipe down */
+    .sheet{border-radius:var(--r-xl);padding:24px 22px 24px;max-height:82dvh;
+           box-shadow:var(--shadow-3)}
   }
-  .sheet h3{font-size:18px;margin-bottom:4px}
-  .grab{width:40px;height:4px;background:var(--line);border-radius:3px;margin:0 auto 14px}
+  .sheet h3{font-size:19px;margin-bottom:4px}
+  /* The way out of a sheet (js/sheets.js). It floats, so a title wraps beside it instead of running under it, and it
+     stays in its corner while a long sheet scrolls: `top` counts from inside the sheet's padding, so the same -8px as
+     the margin. Its outer height is 24px, the first line of the title, so what follows the title has the full width.
+     A centred step starts below it, or it would sit off centre. */
+  .sheet-x{float:right;position:sticky;top:-8px;z-index:3;width:36px;height:36px;margin:-8px 0 -4px 10px;border-radius:50%;
+    background:var(--soft);color:var(--ink);display:grid;place-items:center}
+  .sheet-x::after{content:"";position:absolute;inset:-5px;border-radius:50%}
+  .sheet-x:hover{background:var(--line)}
+  .sheet-x+:is(.center-screen,.bs-refuse,.lg-saved){clear:right}
   .linkbox{display:flex;gap:8px;align-items:center;background:var(--soft);border-radius:12px;padding:12px;margin:10px 0;font-size:12.5px;word-break:break-all}
   .muted-note{font-size:12px;color:var(--muted);text-align:center;margin-top:14px;line-height:1.5}
 
@@ -534,10 +751,10 @@
   #appbg{position:fixed;inset:0;z-index:0;background-size:cover;background-position:center;background-color:#0d2a24;
     filter:blur(3px) saturate(1.06) brightness(1.03);transform:scale(1.06);will-change:background-image}
   #appveil{position:fixed;inset:0;z-index:1;pointer-events:none;
-    background:linear-gradient(180deg,rgba(250,248,243,.58) 0%,rgba(250,248,243,.82) 30%,rgba(250,248,243,.93) 50%,rgba(250,248,243,.98) 68%)}
+    background:linear-gradient(180deg,rgba(246,242,233,.90) 0%,rgba(246,242,233,.94) 24%,rgba(246,242,233,.97) 46%,var(--paper) 64%)}
   #root{position:relative;z-index:2}
   body.auth #appbg{filter:none;transform:none}
-  body.auth #appveil{background:linear-gradient(180deg,rgba(8,20,17,.66) 0%,rgba(8,20,17,.30) 34%,rgba(8,20,17,.44) 70%,rgba(8,20,17,.76) 100%)}
+  body.auth #appveil{background:linear-gradient(180deg,rgba(8,20,17,.70) 0%,rgba(8,20,17,.62) 34%,rgba(8,20,17,.62) 70%,rgba(8,20,17,.76) 100%)}
   .authwrap{position:relative;z-index:2;min-height:100dvh;display:flex;flex-direction:column;justify-content:center;padding:24px 20px;max-width:460px;margin:0 auto}
   .authbrand{text-align:center;margin-bottom:20px}
   .authbrand h1{color:#fff;text-shadow:0 2px 12px rgba(0,0,0,.45)}
@@ -548,8 +765,8 @@
     display:flex;align-items:center;justify-content:center;font-family:'Archivo';font-weight:900;font-size:26px;
     margin:0 auto 14px;box-shadow:0 6px 20px rgba(0,0,0,.38)}
   .authbrand h1{font-weight:900;letter-spacing:-.025em}
-  .glass{background:rgba(255,255,255,.93);backdrop-filter:blur(14px) saturate(120%);-webkit-backdrop-filter:blur(14px) saturate(120%);
-    border:1px solid rgba(255,255,255,.55);border-radius:20px;padding:22px 20px 20px;box-shadow:0 12px 34px rgba(0,0,0,.30)}
+  .glass{background:rgba(255,255,255,.96);backdrop-filter:blur(14px) saturate(120%);-webkit-backdrop-filter:blur(14px) saturate(120%);
+    border:1px solid rgba(255,255,255,.6);border-radius:var(--r-xl);padding:24px 20px 20px;box-shadow:0 18px 44px -10px rgba(0,0,0,.42)}
   .authlegal{color:rgba(255,255,255,.82);text-shadow:0 1px 6px rgba(0,0,0,.5);text-align:center;font-size:12px;margin:16px 6px 0;line-height:1.5}
   /* sits on a dark photo — default link blue is unreadable here */
   .authlegal a{color:#fff;text-decoration:underline;text-underline-offset:2px}
@@ -580,7 +797,11 @@
   .jrn-tabs button{flex:0 0 auto;font-family:'Archivo';font-weight:700;font-size:14px;padding:9px 15px;
     border-radius:11px;background:var(--soft);color:var(--muted);min-height:40px}
   .jrn-tabs button.on{background:var(--green-d);color:var(--paper)}
-  .jrn-season{display:flex;justify-content:space-between;align-items:center}
+  /* The longest of the three words gets the widest column, or it breaks after its plus sign on every phone. */
+  .jrn-add{display:grid;grid-template-columns:1fr 1.35fr 1fr;gap:8px;margin-top:14px}
+  .jrn-add .btn{padding-inline:6px}
+  .jrn-season{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:20px 0 10px}
+  .jrn-season>.sec-title{margin-block:0}
   .gactions{display:flex;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
   /* Milestones sit inline with the games rather than in their own timeline — same data,
      one chronological column, which is how the year actually happened. */
@@ -588,6 +809,7 @@
     border:1px solid #EEDCBC;border-radius:16px;padding:14px 15px;margin-bottom:12px}
   .mcard .mi{flex:0 0 30px;height:30px;border-radius:9px;background:var(--amber);color:var(--ink-deep);
     display:flex;align-items:center;justify-content:center;font-size:15px}
+  .mcard>div:not(.mi){min-width:0}
   .mcard .k{font-family:'JetBrains Mono',ui-monospace,monospace;font-size:10px;font-weight:500;
     letter-spacing:.1em;text-transform:uppercase;color:#8A5A14}
   .mcard b{display:block;font-family:'Archivo';font-size:16px;font-weight:800;margin-top:4px;color:#5E3E0C}
@@ -611,7 +833,10 @@
 
   /* ---- Media viewer: a full-screen route, never a share sheet ---- */
   .mv{position:fixed;inset:0;z-index:90;background:var(--ink-deep);color:var(--paper);
-    display:flex;flex-direction:column;padding-bottom:env(safe-area-inset-bottom)}
+    display:flex;flex-direction:column;padding-bottom:env(safe-area-inset-bottom);
+    --focus:var(--amber)}                 /* the green ring is too quiet on this dark ground */
+  .mv:focus{outline:none}                 /* the viewer takes focus when it opens; it is not a control */
+  .mv~.modal-bg{z-index:92}               /* a question about the photo is asked over it, and under a message (95) */
   .mv-top{display:flex;align-items:center;gap:12px;padding:14px 16px}
   .iconbtn.dark{background:rgba(246,242,233,.12);color:var(--paper)}
   .iconbtn.dark:hover{background:rgba(246,242,233,.22)}
@@ -630,7 +855,7 @@
   .btn.ghost.dark{color:var(--paper);border-color:rgba(246,242,233,.28)}
   .btn.danger.dark{color:#F0A98C;border-color:rgba(240,169,140,.4)}
 
-  .gcard{background:#fff;border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:14px 15px;margin-bottom:12px}
+  .gcard{background:#fff;border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow);padding:15px 16px;margin-bottom:12px}
   .gcard .gh{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
   .gcard .score{font-family:'Archivo';font-size:20px;font-weight:700;white-space:nowrap}
   .gcard .meta{font-size:12.5px;color:var(--muted);margin-top:2px}
@@ -660,20 +885,20 @@
   .tl .it b{font-size:14.5px;font-family:'Archivo'}
   .tl .it .dt{font-size:11.5px;color:var(--amber);font-weight:600;text-transform:uppercase;letter-spacing:.03em}
   .tl .it p{font-size:13px;color:var(--muted);margin:3px 0 0}
-  .empty{color:var(--muted);font-size:13px;text-align:center;padding:14px 6px;line-height:1.5}
+  .empty{color:var(--muted);font-size:13.5px;text-align:center;padding:18px 10px;line-height:1.5}
   a{color:var(--green-d)}
 
   /* Add-to-Home-Screen banner (no app store needed) */
   #a2hs{position:fixed;left:0;right:0;bottom:0;z-index:85;visibility:hidden;transform:translateY(150%);transition:transform .38s cubic-bezier(.2,.85,.25,1);padding:0 12px calc(12px + env(safe-area-inset-bottom))}
   #a2hs.show{visibility:visible;transform:translateY(0)}
   #a2hs .c{max-width:460px;margin:0 auto;background:#fff;border:1px solid var(--line);border-radius:16px;box-shadow:0 -4px 30px -14px rgba(28,27,24,.35),0 18px 40px -22px rgba(28,27,24,.5);padding:13px 14px;position:relative}
-  #a2hs .x{position:absolute;top:5px;right:7px;width:30px;height:30px;border:none;background:transparent;color:var(--muted);font-size:22px;line-height:1;border-radius:8px}
+  #a2hs .x{position:absolute;top:0;right:0;width:44px;height:44px;border:none;background:transparent;color:var(--muted);font-size:22px;line-height:1;border-radius:12px}
   #a2hs .m{display:flex;align-items:center;gap:11px;padding-right:22px}
   #a2hs .i{flex:0 0 44px;width:44px;height:44px;border-radius:12px;background:linear-gradient(135deg,var(--green),var(--green-d));color:#fff;display:grid;place-items:center;font-family:'Archivo';font-weight:700;font-size:20px}
   #a2hs .t{flex:1;min-width:0}
   #a2hs .t b{font-family:'Archivo';font-size:14.5px;display:block;line-height:1.2}
   #a2hs .t span{font-size:12.5px;color:var(--muted)}
-  #a2hs .go{flex:0 0 auto;padding:10px 15px;border-radius:11px;background:var(--green);color:#fff;font-weight:600;font-size:14px;font-family:'Archivo'}
+  #a2hs .go{flex:0 0 auto;min-height:42px;padding:10px 15px;border-radius:12px;background:var(--green);color:var(--ink-deep);font-weight:700;font-size:14px;font-family:var(--font-display)}
   #a2hs .steps{margin-top:11px;border-top:1px dashed var(--line);padding-top:10px;font-size:13px;color:#4a483f;line-height:1.55}
   #a2hs .steps b{color:var(--green-d)}
   #a2hs .shr{display:inline-block;vertical-align:-3px}
@@ -714,7 +939,7 @@
      off the app routes — body.auth is the login state. */
   body:not(.auth) #appbg,
   body:not(.auth) #appveil{display:none}
-  body:not(.auth){background:var(--bg)}
+  body:not(.auth){background:var(--paper)}
 
   /* The tab bar becomes the sidebar. */
   .nav{top:0;bottom:0;left:0;right:auto;width:78px;max-width:none;margin:0;
@@ -726,7 +951,9 @@
   .nav button:hover{background:rgba(246,242,233,.08);color:var(--pp-bone,#F6F2E9)}
   /* Active is the amber mark, not a green tint — the sidebar is pine. */
   .nav button.on{background:rgba(239,163,59,.16);color:#EFA33B}
-  .nav svg{width:23px;height:23px}
+  .nav svg{width:23px;height:23px;padding:0;border-radius:0}
+  .nav button.on svg{background:transparent}
+  .nav{-webkit-backdrop-filter:none;backdrop-filter:none}
 
   .sb-brand{display:flex;align-items:center;gap:10px;padding:2px 4px 16px;
     margin-bottom:6px;border-bottom:1px solid rgba(246,242,233,.10)}
@@ -748,8 +975,18 @@
   body:not(.auth) .wrap{max-width:none;margin:0;padding-bottom:0}
   body:not(.auth) #screen,
   body:not(.auth) .roview{margin-left:78px}
-  body:not(.auth) #screen{padding-bottom:32px}
+  body:not(.auth) #screen{padding-bottom:40px}
+  /* Room to breathe once there is a sidebar: the phone's 18px gutters are too tight
+     beside a 78px rail and far too tight beside a 264px one. */
+  body:not(.auth) #screen>.top{padding:22px 28px 12px}
+  body:not(.auth) #screen>.app-pad{padding-left:28px;padding-right:28px}
+  .toast{bottom:28px}
   .act-foot{left:78px}
+  /* No child profile, so no rail (shell.js takes it off): the screen gives the gap back and sits in the middle,
+     at a width a form reads well at. */
+  body:not(.auth) #root.no-rail #screen,
+  body:not(.auth) #root.no-rail .roview{margin-left:0}
+  body:not(.auth) #root.no-rail #screen > *{max-width:760px;margin-left:auto;margin-right:auto}
 }
 
 @media (min-width:1180px){
@@ -936,7 +1173,7 @@
   /* The sprint stopwatch button toggles onto this once tapped — green means "tap to
      start," this means "tap to stop," same colour language the rest of the app uses
      for an in-progress state. */
-  .bs-shutter.recording{border-color:#D65A4A;background:#FBEAE7}
+  .bs-shutter.recording{border-color:var(--amber);background:var(--amber-pale)}
 
   /* Setup diagram. */
   .bs-setup{background:var(--pine-900);border-radius:18px;padding:18px;margin-top:4px}
@@ -1022,11 +1259,12 @@
 .code-row{display:flex;gap:8px;justify-content:center;margin:18px 0 4px}
 .code-row input{width:46px;height:56px;text-align:center;font-family:'Archivo',sans-serif;
   font-size:24px;font-weight:800;color:var(--ink);background:var(--card);
-  border:1.5px solid var(--line);border-radius:12px;padding:0;
+  border:1.5px solid var(--line-strong);border-radius:12px;padding:0;
   -moz-appearance:textfield}
 .code-row input::-webkit-outer-spin-button,
 .code-row input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 .code-row input:focus{outline:none;border-color:var(--green-d);box-shadow:0 0 0 3px rgba(20,83,66,.12)}
+.code-row input:focus-visible{outline:2.5px solid var(--focus);outline-offset:2px}
 .code-row input.filled{border-color:#B9C6BE}
 
 /* The code as the sender sees it: big, monospaced by weight rather than family, and
@@ -1039,21 +1277,23 @@
 .org-create{max-width:640px}
 .sheet.story-sheet{max-width:960px;width:100%;padding:24px;overflow-x:hidden}
 .story-hero{background:linear-gradient(125deg,#0e3b31,#19634f);color:#fff;border-radius:20px;padding:28px}
+.story-sheet .sheet-x{top:-6px;margin:12px 12px -48px 10px}
 .story-hero h2{font-size:clamp(24px,4vw,36px);margin:10px 0;overflow-wrap:anywhere}
 .story-eyebrow{font-size:11px;font-weight:700;letter-spacing:.12em}
 .story-counts,.story-links,.story-heading{display:flex;flex-wrap:wrap;gap:14px;align-items:center}
-.story-counts{margin-top:22px}.story-counts b{font-size:24px;display:block}
-.story-links{padding:20px 0}.story-links a{color:var(--green);font-weight:700}
+.story-counts{margin-top:22px;column-gap:18px;font-size:14px}.story-counts b{font-size:24px;display:block}
+.story-links{padding:20px 0}.story-links a{color:var(--green-d);font-weight:700}
 .story-sheet section{padding:18px 0;scroll-margin-top:16px;border-top:1px solid var(--line)}
 .story-heading{justify-content:space-between;margin-bottom:12px}
 .story-awards,.story-clips,.story-photos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:16px 0}
+.story-awards>p,.story-clips>p{grid-column:1/-1}   /* nothing yet: said across both columns */
 .story-awards article,.story-clips article,.story-resume{background:var(--card,#fff);border:1px solid var(--line);border-radius:16px;padding:18px;overflow-wrap:anywhere}
 .story-awards article>span{font-size:28px;display:block}.story-awards time{font-size:12px;color:var(--muted)}
 .story-awards h4,.story-clips h4{margin:10px 0}.story-clips video{width:100%;max-height:320px;background:#10271f;border-radius:10px}
 .story-photos img{width:100%;height:200px;object-fit:cover;border-radius:14px}
 .story-resume h2{font-size:28px;margin:12px 0}.story-resume h3{margin-top:24px}.story-resume ul{padding-left:20px}
 .story-tools label{display:block;margin:16px 0 6px;font-weight:600}
-.story-tools input:not([type=checkbox]),.story-tools textarea,.story-tools select{display:block;width:100%;box-sizing:border-box;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--card,#fff);color:inherit;font:inherit}
+.story-tools input:not([type=checkbox]),.story-tools textarea,.story-tools select{display:block;width:100%;box-sizing:border-box;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--card,#fff);color:inherit;font-family:inherit;font-size:16px}
 .story-tools textarea{min-height:96px;resize:vertical}.story-tools input[type=checkbox]{margin-right:8px}
 .story-tools fieldset{min-width:0;margin:16px 0}.story-tools .btn{margin-top:12px}
 .story-tools-footer{margin-top:20px;padding-top:12px;border-top:1px solid var(--line)}
@@ -1075,7 +1315,7 @@ html.native-app .mv{padding-top:var(--pp-top-inset)}
   .cp-page .cp-row .chip{padding:8px 12px;font-size:13.5px;min-height:40px;cursor:pointer}
   .cp-page .cp-tabs{margin-bottom:16px}
   .cp-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:4px 0 12px}
-  .cp-head .pill{cursor:pointer;min-height:36px}
+  .cp-head .pill{cursor:pointer;min-height:36px;white-space:nowrap;flex:0 0 auto}
   .cp-head .pill[disabled]{opacity:.4;cursor:default}
   .cp-block{display:flex;gap:12px;align-items:flex-start;margin-bottom:10px}
   .cp-when{flex:none;width:46px;text-align:center;background:var(--amber-s);border-radius:12px;padding:8px 0;line-height:1.1}
@@ -1102,7 +1342,7 @@ html.native-app .mv{padding-top:var(--pp-top-inset)}
   .cp-today-out{font-size:13px;line-height:1.45;margin:-2px 0 8px}
   .cp-drill[open] + .cp-today-out{display:none}
   .cp-today-in{display:grid;grid-template-columns:auto 84px auto 84px;gap:8px 10px;align-items:center;margin:0 0 8px;font-size:13.5px;font-weight:600}
-  .cp-today-in input{width:100%;min-height:42px;border:1.5px solid var(--line);border-radius:12px;padding:8px 10px;font:inherit;font-weight:600;background:#fff}
+  .cp-today-in input{width:100%;min-height:42px;border:1.5px solid var(--line);border-radius:12px;padding:8px 10px;font-family:inherit;font-size:16px;font-weight:600;background:#fff}
   @media(max-width:400px){.cp-today-in{grid-template-columns:1fr 84px}}
   .cp-card{margin-bottom:10px}
   .cp-card p,.cp-card ul{margin:6px 0 0;font-size:14px;line-height:1.5}

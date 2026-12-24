@@ -21,8 +21,8 @@ function extract(source, header) {
   }
   throw new Error('unbalanced: ' + header);
 }
-function build(file, header, name, stubs) {
-  const src = extract(read(file), header);
+function build(file, headers, name, stubs) {
+  const src = [].concat(headers).map(header => extract(read(file), header)).join('\n');
   return new Function(...Object.keys(stubs), src + '\nreturn ' + name + ';')(...Object.values(stubs));
 }
 
@@ -49,9 +49,11 @@ function shellStubs(state, opts = {}) {
     },
   };
 }
+// renderApp and the two functions it keeps the address with.
+const ROUTER = ['function showAddress(tab, instead){', 'function wholePage(tab, fromPop, draw){', 'async function renderApp(tab, fromPop, opts){'];
 const renderAppWith = (state, opts) => {
   const s = shellStubs(state, opts);
-  return { ...s, renderApp: build('js/shell.js', 'async function renderApp(tab, fromPop){', 'renderApp', s.stubs) };
+  return { ...s, renderApp: build('js/shell.js', ROUTER, 'renderApp', s.stubs) };
 };
 
 test('without a child, training and organization Account open; child screens return to setup', async () => {
@@ -109,11 +111,11 @@ test('Your training offers adding a child and logging out when there is no child
   assert.deepEqual(calls, ['startChildSetup', 'logOutOfApp'], 'neither button goes to Account');
 });
 
-test('adding a child from Your training joins the existing household when there is one, and clears #adult first', async () => {
+test('adding a child from Your training joins the existing household when there is one, and leaves #adult behind it for Back', async () => {
   const run = async familyId => {
     const calls = [];
     const setup = build('js/auth.js', 'async function startChildSetup(){', 'startChildSetup', {
-      history: { replaceState: (s, t, url) => calls.push('replace:' + url) }, location: { pathname: '/', search: '?x=1', hash: '#adult' },
+      history: { pushState: (s, t, url) => calls.push('push:' + url) }, location: { pathname: '/', search: '?x=1', hash: '#adult' },
       myFamilyId: async () => familyId, document: { body: { classList: { remove() {} } } }, setAppBg() {},
       obReset: o => calls.push('obReset:' + o.mode + ':' + o.familyId), obStep: () => calls.push('obStep'),
       renderOnboarding: () => calls.push('renderOnboarding'),
@@ -121,20 +123,20 @@ test('adding a child from Your training joins the existing household when there 
     await setup();
     return calls;
   };
-  assert.deepEqual(await run('fam-1'), ['replace:/?x=1', 'obReset:addChild:fam-1', 'obStep']);
-  assert.deepEqual(await run(null), ['replace:/?x=1', 'renderOnboarding'], 'never mints a second household for someone who has one');
+  assert.deepEqual(await run('fam-1'), ['push:/?x=1', 'obReset:addChild:fam-1', 'obStep']);
+  assert.deepEqual(await run(null), ['push:/?x=1', 'renderOnboarding'], 'never mints a second household for someone who has one');
 });
 
 test('the way in appears only for Adult Training accounts', () => {
   const obChild = allowed => build('js/onboarding.js', 'function obChild(){', 'obChild', {
     H, esc: s => String(s), todayISO: () => '2026-09-14', ob: { athlete: { first: '', bd: '' }, teamName: '' },
-    state: { user: { id: 'u' } }, adultTrainingOn: () => allowed,
+    state: { user: { id: 'u' } }, adultTrainingOn: () => allowed, obDepth: () => 0,
   })();
   assert.match(obChild(true), /Just here for your own training\? <a href="#" id="obAdult"/);
   assert.doesNotMatch(obChild(false), /obAdult/);
   const signedOut = build('js/onboarding.js', 'function obChild(){', 'obChild', {
     H, esc: s => String(s), todayISO: () => '2026-09-14', ob: { athlete: { first: '', bd: '' }, teamName: '' },
-    state: { user: null }, adultTrainingOn: () => true,
+    state: { user: null }, adultTrainingOn: () => true, obDepth: () => 0,
   })();
   assert.doesNotMatch(signedOut, /obAdult/, 'a brand-new signup has no account to open Your training with');
 

@@ -29,6 +29,9 @@ function localDay(d){
   return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0');
 }
 
+/** A stored day as people write it: "Dec 23, 2026". Records, exports and file names keep the plain form. */
+function fmtDate(d){ if(!d) return ''; const dt=new Date(d+'T00:00:00'); return dt.toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}); }
+
 /** Today, in the user's own day. */
 function todayISO(){ return localDay(); }
 

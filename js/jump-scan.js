@@ -62,19 +62,29 @@ async function openJumpScan(subject){
   JMP.videoBlob = null; JMP.consent = false; JMP.consentId = null;
   if(!JMP.subject || !JMP.subject.id) return;
 
+  // jmpBlocked() escapes what it is given. The name was escaped here as well, so a child called
+  // O'Neil read "O&#39;Neil" on these two screens.
   if(!state.canEdit) return jmpBlocked('Only a parent or co-parent can start this.',
-    `You have view access to ${esc(JMP.subject.first_name || 'this athlete')}, which does not include this.`);
+    `You have view access to ${JMP.subject.first_name || 'this athlete'}, which does not include this.`);
 
   const age = JMP.subject.birthdate ? ageFrom(JMP.subject.birthdate) : null;
   if(age == null) return jmpBlocked('We need a date of birth first.',
-    `Add ${esc(JMP.subject.first_name || 'their')} date of birth in Edit, then come back — it decides which
+    `Add ${JMP.subject.first_name || 'their'} date of birth in Edit, then come back — it decides which
      release applies.`);
 
   const bg = sheet(H`<div class="center-screen" style="min-height:24dvh">
     <span class="spinner" role="status" aria-label="Loading"></span><div>Checking…</div></div>`);
-  const consent = await loadScanConsent(JMP.subject.id, JUMP_ENGINE_ID);
+  // The release is looked up under this capture's own wording. Without that the lookup asked for the
+  // body scan's wording and never found the release this screen records (see loadScanConsent).
+  const check = {};
+  const consent = await loadScanConsent(JMP.subject.id, JUMP_ENGINE_ID, JUMP_POLICY_VERSION, check);
+  if(bg.isConnected===false) return;   // closed while it checked, so the next step does not open by itself
   bg.remove();
 
+  // The read failed, which is not the same as no release on file. Showing the release again here
+  // asked a family that had already agreed to agree a second time.
+  if(check.failed) return jmpBlocked('Could not check the permission.',
+    'Check your connection, then try again. Nothing was recorded.');
   if(consent){ JMP.consent = true; JMP.consentId = consent.id; return jmpPrepareEngine(); }
   jmpConsent(age);
 }
@@ -180,10 +190,12 @@ async function jmpPrepareEngine(){
     <span class="spinner" role="status" aria-label="Loading"></span><div>Getting the camera ready…</div></div>`);
   try{
     await loadVideoPoseLandmarker();
+    if(bg.isConnected===false) return;
     bg.remove();
     jmpSetup();
   }catch(e){
     console.error('jump pose model failed to load', e);
+    if(bg.isConnected===false) return;
     bg.remove();
     jmpEngineUnavailable();
   }
@@ -284,15 +296,24 @@ function jmpDiscard(){
 }
 
 async function jmpRun(){
-  const subject = JMP.subject;
+  const subject = JMP.subject, video = JMP.videoBlob;
   const bg = sheet(H`<div class="center-screen" style="min-height:30dvh">
     <span class="spinner" role="status" aria-label="Loading"></span><div id="jmpProg">Reading the video…</div></div>`);
   const say = t => { const el = bg.querySelector('#jmpProg'); if(el) el.textContent = t; };
+  // Closing this sheet is a way out of the capture like every other: the video is discarded, and no result opens by
+  // itself when the reading is done. A recording made since is left alone.
+  const closed = () => { if(bg.isConnected!==false) return false; if(JMP.videoBlob===video) jmpDiscard(); return true; };
 
   // Second consent check, re-read from the database — the same reason the body scan
   // checks twice: a co-parent can withdraw the release from another phone while this
   // one is mid-capture, and that has to win.
-  const live = await loadScanConsent(subject.id, JUMP_ENGINE_ID);
+  const check = {};
+  const live = await loadScanConsent(subject.id, JUMP_ENGINE_ID, JUMP_POLICY_VERSION, check);
+  if(closed()) return;
+  // A failed read is not a withdrawal. It used to throw the video away and say someone had
+  // withdrawn the permission. Nothing is measured, and the video is kept so the check can be
+  // tried again.
+  if(check.failed && JMP.consent){ bg.remove(); return jmpUnchecked(); }
   if(!live || !JMP.consent){
     jmpDiscard(); bg.remove();
     return jmpRefuse();
@@ -302,12 +323,31 @@ async function jmpRun(){
   try{
     result = await measureJumpFromVideo({ videoBlob: JMP.videoBlob, onProgress: say });
   }catch(err){ console.error(err); failure = err; }
+  if(closed()) return;
 
   jmpDiscard();
   bg.remove();
 
   if(failure || !result) return jmpFailed(failure);
   jmpResult(result);
+}
+
+// The release could not be read, which says nothing about whether it was withdrawn. Nothing has
+// been measured or saved. Try again repeats the check with the same video; closing this any
+// other way discards the video, like every other way out of a capture.
+function jmpUnchecked(){
+  let again = false;
+  const bg = sheet(H`<h3>Could not check the permission</h3>
+    <p style="font-size:14.5px;line-height:1.6;margin:8px 0 0">Nothing was measured and nothing was saved. Check
+      your connection, then try again. The video is still on this phone and has not been uploaded.</p>
+    <div class="row2" style="margin-top:16px">
+      <button class="btn ghost" id="jmpUncheckedNo">Not now</button>
+      <button class="btn amber" id="jmpUncheckedAgain">Try again</button>
+    </div>`);
+  const remove = bg.remove.bind(bg);
+  bg.remove = () => { if(!again) jmpDiscard(); remove(); };
+  bg.querySelector('#jmpUncheckedNo').onclick = () => bg.remove();
+  bg.querySelector('#jmpUncheckedAgain').onclick = () => { again = true; bg.remove(); jmpRun(); };
 }
 
 function jmpRefuse(){

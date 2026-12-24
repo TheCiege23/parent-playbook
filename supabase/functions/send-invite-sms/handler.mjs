@@ -10,12 +10,17 @@
 //   2. THE LINK IS NOT SUFFICIENT. SMS is forwarded without thinking, so the text carries a six-digit confirmation
 //      code, and this function will not send without one. The row keeps only a hash of the code, and the code is
 //      sent only if it matches that hash, so a text never asks its recipient for digits that cannot open the invite.
-//   3. A MISSING SENDER CONFIGURATION FAILS LOUDLY, naming exactly what is missing. US carriers drop traffic from
-//      unregistered brands silently, so a misconfiguration must not look like a delivered text.
-//   4. Database and runtime error text is not echoed to the caller.
+//   3. A MISSING SENDER CONFIGURATION FAILS LOUDLY. US carriers drop traffic from unregistered brands silently, so
+//      a misconfiguration must not look like a delivered text: the caller is told the text did not go, and exactly
+//      which secret is missing is written to the function's log, for whoever runs the project.
+//   4. Database, runtime and gateway error text is not echoed to the caller. It goes to the function's log.
+//   5. IT IS NOT A FREE GATEWAY. A caller, a destination number and an invite each have a send limit, texts go to
+//      US and Canada numbers only, and a stored name that carries a link is left out of the message. Those rules,
+//      and why they are counted where they are, are in ../_shared/invite-guard.mjs.
 
 import { callerCanEditAthlete } from '../_shared/invite-access.mjs';
 import { inviteCodeMatches } from '../_shared/invite-code.mjs';
+import { claimInviteSend, cleanName, isUsOrCanadaNumber, LIMITS } from '../_shared/invite-guard.mjs';
 
 export const CORS = Object.freeze({
   'Access-Control-Allow-Origin': '*',
@@ -25,7 +30,14 @@ export const CORS = Object.freeze({
 
 const base64 = text => (typeof btoa === 'function' ? btoa(text) : Buffer.from(text).toString('base64'));
 
-export function createSendInviteSmsHandler({ callerClient, db, fetch: fetchImpl = globalThis.fetch, env = {} } = {}) {
+// What the caller is told when a send limit is reached. The app shows it inside "Couldn't send automatically (…)".
+const LIMIT_MESSAGE = Object.freeze({
+  caller: `You have reached the limit of ${LIMITS.caller} invite texts in 24 hours.`,
+  recipient: 'This number has had as many invite texts as we send to one number in 24 hours.',
+  invite: `This invite has reached the limit of ${LIMITS.invite} texts.`,
+});
+
+export function createSendInviteSmsHandler({ callerClient, db, fetch: fetchImpl = globalThis.fetch, env = {}, now = () => new Date(), log = (...args) => console.error(...args) } = {}) {
   if (typeof callerClient !== 'function' || !db || typeof fetchImpl !== 'function') throw new TypeError('createSendInviteSmsHandler needs callerClient, db and fetch');
 
   return async function handle(req) {
@@ -64,6 +76,12 @@ export function createSendInviteSmsHandler({ callerClient, db, fetch: fetchImpl 
         return json({ error: 'code_mismatch', message: 'That is not the code issued for this invite, so the text was not sent.' }, 400);
       }
 
+      // The column takes any country's number. A text to a premium-rate or far-away number is billed to us, and
+      // every family this ships to has a US or Canada number, so anything else is refused here, before it costs.
+      if (!isUsOrCanadaNumber(invite.invited_phone)) {
+        return json({ error: 'unsupported_number', message: 'Invites can only be texted to US and Canada numbers.' }, 400);
+      }
+
       const sid = env.TWILIO_ACCOUNT_SID;
       // An API key pair can be revoked on its own without rotating the account's master credential, so it wins
       // when both are set.
@@ -79,11 +97,12 @@ export function createSendInviteSmsHandler({ callerClient, db, fetch: fetchImpl 
           !basicPass ? 'TWILIO_AUTH_TOKEN (or TWILIO_API_KEY + TWILIO_API_SECRET)' : null,
           (!messagingService && !from) ? 'TWILIO_PHONE_NUMBER (or TWILIO_MESSAGING_SERVICE_SID)' : null,
         ].filter(Boolean);
-        return json({ error: 'sms_not_configured',
-          message: 'The text could not be sent: ' + missing.join(', ') + ' is not set on this Supabase project. '
-            + 'Note these are EDGE FUNCTION secrets — setting them on the web host does nothing, because this code does not run there. '
-            + 'The link and code still work: copy the message and send it yourself.',
-          missing }, 503);
+        // Which secret is missing is for whoever runs the project, not for the parent holding the phone, so it
+        // goes to the log. The app already tells the parent to copy the message and send it themselves, and shows
+        // this message in brackets beside that; it keeps the code so a screenshot still says what to look for.
+        log('send-invite-sms: not configured. Missing ' + missing.join(', ') + '. These are EDGE FUNCTION secrets on the '
+          + 'Supabase project; setting them on the web host does nothing, because this code does not run there.');
+        return json({ error: 'sms_not_configured', message: 'Texting is not set up yet: sms_not_configured.' }, 503);
       }
 
       const [{ data: athlete }, { data: guardian }] = await Promise.all([
@@ -92,9 +111,11 @@ export function createSendInviteSmsHandler({ callerClient, db, fetch: fetchImpl 
       ]);
       // An account with no display name has nobody to name. The stand-in "A parent" cut to its first word read
       // "A invited you…", so such a text says "You're invited" instead.
-      const inviterFirst = (guardian?.display_name || '').trim().split(/\s+/)[0];
+      // Both names are free text their owner typed, and this text goes out under our name. cleanName() returns
+      // nothing for one that carries a link or a phone number, and the same neutral wording takes over.
+      const inviterFirst = cleanName(guardian?.display_name).split(' ')[0];
       const opener = inviterFirst ? `${inviterFirst} invited you` : "You're invited";
-      const athleteFirst = athlete?.first_name || 'their athlete';
+      const athleteFirst = cleanName(athlete?.first_name) || 'their athlete';
       const familyWide = invite.scope === 'family' && invite.role !== 'coach';
       const siteUrl = env.SITE_URL || 'https://playbookbp.com';
       const inviteUrl = siteUrl + '/?invite=' + encodeURIComponent(invite.token);
@@ -112,6 +133,15 @@ export function createSendInviteSmsHandler({ callerClient, db, fetch: fetchImpl 
       if (messagingService) form.set('MessagingServiceSid', messagingService); else form.set('From', from);
       form.set('Body', text);
 
+      // The last thing before the gateway, so nothing above can use up an allowance without a text being tried.
+      // From here on the send is counted, whatever the gateway answers.
+      const claim = await claimInviteSend({ db, channel: 'text', secret: basicPass, userId: user.id, inviteId: invite.id, destination: invite.invited_phone, now, log });
+      if (!claim.ok) {
+        return claim.limit
+          ? json({ error: 'rate_limited', limit: claim.limit, message: LIMIT_MESSAGE[claim.limit] }, 429)
+          : json({ error: 'limit_unavailable', message: 'The sending limit could not be checked just now, so the text was not sent.' }, 503);
+      }
+
       const response = await fetchImpl(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, {
         method: 'POST',
         // The URL always carries the ACCOUNT sid; only the credential pair changes.
@@ -119,8 +149,14 @@ export function createSendInviteSmsHandler({ callerClient, db, fetch: fetchImpl 
         body: form.toString(),
       });
       const out = await response.json().catch(() => ({}));
-      // Never swallow this. A silent failure looks identical to a delivered text.
-      if (!response.ok) return json({ error: 'send_failed', status: response.status, message: out?.message || 'The SMS gateway rejected it.' }, 502);
+      // Never swallow this. A silent failure looks identical to a delivered text. The gateway's own words are
+      // written for the account holder, so they go to the log and not to the caller. They can repeat the number
+      // back, which the log has no need to keep, so a run of digits is blanked first; the invite id finds the row.
+      if (!response.ok) {
+        const said = typeof out?.message === 'string' ? out.message.replace(/\+?\d{7,}/g, '[number]') : null;
+        log('send-invite-sms: the gateway refused invite ' + invite.id + ' with HTTP ' + response.status, { code: out?.code ?? null, message: said });
+        return json({ error: 'send_failed', status: response.status, message: 'The text service did not accept it.' }, 502);
+      }
 
       await db.from('athlete_invites').update({ sent_via: 'text' }).eq('id', invite.id);
       return json({ ok: true, sid: out?.sid ?? null });

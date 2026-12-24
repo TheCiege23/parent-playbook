@@ -121,7 +121,9 @@ test('the landing page explains the week before the scan, and the nav follows th
   const order = [...html.matchAll(/<section id="([a-z-]+)"/g)].map(m => m[1]);
   assert.deepEqual(order, ['how', 'inside-week', 'start', 'progress', 'invite', 'coaches', 'faq']);
   const nav = /<nav class="lp-nav"[\s\S]*?<\/nav>/.exec(html)[0];
-  const links = [...nav.matchAll(/href="#([a-z-]+)"/g)].map(m => m[1]);
+  // The section links are the ones that scroll; the menu's own "Sign in" (shown on the narrowest phones) is not one.
+  const links = [...nav.matchAll(/data-scroll="#([a-z-]+)"/g)].map(m => m[1]);
+  assert.equal(links.length, 6);
   assert.deepEqual(links, order.filter(id => links.includes(id)), 'nav links are in page order');
   // Every in-page link still has a section to land on.
   for (const id of new Set([...html.matchAll(/data-scroll="#([a-z-]+)"/g)].map(m => m[1]))) assert.ok(order.includes(id), '#' + id);

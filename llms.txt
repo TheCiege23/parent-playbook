@@ -16,6 +16,7 @@ in a given week, the less the app adds at home.
 - [Organizations](https://playbookbp.com/organizations): roster view for a league, club or school.
 - [Privacy Policy](https://playbookbp.com/privacy): what is collected about a child and why, and how to delete it.
 - [Terms of Service](https://playbookbp.com/terms)
+- [Data Deletion](https://playbookbp.com/datadeletion): how to delete one measurement, a child's profile or a whole account, and what happens to the data.
 
 ## What it does
 - Weekly plan: seven days of skill work, age-safe strength, game day and real rest, generated from the child's age, sport, position, goals and team schedule.

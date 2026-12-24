@@ -33,6 +33,9 @@ test('the deploy workflow ships main only after CI passes, with one secret, and 
   assert.match(workflow, /if \[ -z "\$RAILWAY_TOKEN" \]; then\n\s+echo "::error::[^\n]+\n\s+exit 1/, 'a missing token fails the run instead of passing without deploying');
 
   assert.match(workflow, /^\s+run: railway up --ci --service "\$RAILWAY_SERVICE"$/m);
+  // The program that is handed the token is installed at an exact version, not whatever is newest that day.
+  assert.match(workflow, /^\s+run: npm install --global @railway\/cli@\d+\.\d+\.\d+$/m);
+  assert.doesNotMatch(workflow, /npm install --global @railway\/cli(\s|$)/m, 'an unpinned install');
   assert.match(workflow, /node tools\/deployment-smoke\.cjs https:\/\/playbookbp\.com\//, 'it checks the live site after the build');
   assert.match(workflow, /^concurrency:\n  group: deploy-production\n  cancel-in-progress: false$/m, 'two deploys never overlap and none is cancelled midway');
 });

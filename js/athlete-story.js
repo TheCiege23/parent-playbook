@@ -2,8 +2,8 @@
 async function storyLoad(athleteId){
   const results=await Promise.all([
     sb.from('athlete_sports').select('sport_key,positions,level,is_primary').eq('athlete_id',athleteId),
-    sb.from('games').select('*').eq('athlete_id',athleteId).order('game_date',{ascending:false}),
-    sb.from('milestones').select('*').eq('athlete_id',athleteId).order('milestone_date',{ascending:false}),
+    sb.from('games').select('*').eq('athlete_id',athleteId).order('game_date',{ascending:false}).order('created_at',{ascending:false}),
+    sb.from('milestones').select('*').eq('athlete_id',athleteId).order('milestone_date',{ascending:false}).order('created_at',{ascending:false}),
     sb.from('media').select('*').eq('athlete_id',athleteId).order('created_at',{ascending:false}),
     sb.from('story_contributions').select('*').eq('athlete_id',athleteId).eq('status','approved').order('created_at',{ascending:false})
   ]);
@@ -13,13 +13,17 @@ async function storyLoad(athleteId){
 }
 function storyResumeHTML(athlete,data){
   const name=k=>state.ref?.sports.find(s=>s.key===k)?.name||k;
+  const logged=n=>n+' game'+(n===1?'':'s')+' logged', season=g=>g.season||'Season not set';
   return `<article class="story-resume"><span class="story-eyebrow">ATHLETE RÉSUMÉ</span><h2>${esc(athlete.first_name)}</h2>
-    <p>Family-recorded sports history · ${data.games.length} games logged</p>
+    <p>Family-recorded sports history · ${logged(data.games.length)}</p>
     <h3>Sports &amp; positions</h3>${data.sports.length?'<ul>'+data.sports.map(s=>`<li>${esc(name(s.sport_key))}${s.positions?.length?' · '+esc(s.positions.join(', ')):''}${s.level?' · '+esc(s.level):''}</li>`).join('')+'</ul>':'<p>No sport recorded yet.</p>'}
-    <h3>Achievements</h3>${data.achievements.length?'<ul>'+data.achievements.map(m=>`<li><strong>${esc(m.title)}</strong> · ${esc(fmtDate(m.milestone_date))}</li>`).join('')+'</ul>':'<p>Add a championship, award or milestone to start the record.</p>'}
-    <h3>Seasons</h3>${data.games.length?'<ul>'+[...new Set(data.games.map(g=>g.season||'Undated'))].map(sn=>`<li>${esc(sn)} · ${data.games.filter(g=>(g.season||'Undated')===sn).length} games logged</li>`).join('')+'</ul>':'<p>No games logged yet.</p>'}
+    <h3>Achievements</h3>${data.achievements.length?'<ul>'+data.achievements.map(m=>`<li><strong>${esc(m.title)}</strong> · ${esc(fmtDate(m.milestone_date))}</li>`).join('')+'</ul>':'<p>No achievements recorded yet.</p>'}
+    <h3>Seasons</h3>${data.games.length?'<ul>'+[...new Set(data.games.map(season))].map(sn=>`<li>${esc(sn)} · ${logged(data.games.filter(g=>season(g)===sn).length)}</li>`).join('')+'</ul>':'<p>No games logged yet.</p>'}
     <p class="muted-note">These records are entered by the family. They are not independently verified. Private notes, full birthdate, health measurements and media links are excluded from this résumé.</p></article>`;
 }
+// The day shown under a highlight. taken_on is already a calendar day. created_at is an instant, and cutting its text
+// at the "T" gave the UTC day, so a clip saved in the evening in the Americas was dated tomorrow.
+function storyClipDay(m){return m.taken_on||(m.created_at?localDay(new Date(m.created_at)):'');}
 async function openAthleteStory(){
   const athlete={...state.active},userId=state.user?.id;
   if(!athlete.id||!userId)return;
@@ -41,20 +45,26 @@ async function openAthleteStory(){
   }
   if(!sameSession()||!bg.isConnected)return bg.remove();
   const editable=state.canEdit!==false,videos=data.media.filter(m=>m.kind==='video');
+  const count=(n,what)=>`<span><b>${n}</b> ${what}${n===1?'':'s'}</span>`;
   const photoMarkup=m=>urls[m.path]?`<img src="${esc(urls[m.path])}" alt="${esc(m.caption||'Story photo')}" loading="lazy">`:'<p>Photo unavailable. Reopen the story to retry.</p>';
   card.classList.add('story-sheet');
-  card.innerHTML=`<header class="story-hero"><span class="story-eyebrow">ATHLETE STORY · PRIVATE</span><h2>${esc(athlete.first_name)}’s story</h2><p>The wins, the work, and the moments worth keeping.</p><div class="story-counts"><span><b>${data.achievements.length}</b> achievements</span><span><b>${videos.length}</b> video highlights</span><span><b>${data.games.length}</b> games</span></div></header>
+  card.innerHTML=`<header class="story-hero"><span class="story-eyebrow">ATHLETE STORY · PRIVATE</span><h2>${esc(athlete.first_name)}’s story</h2><p>The wins, the work, and the moments worth keeping.</p><div class="story-counts">${count(data.achievements.length,'achievement')}${count(videos.length,'highlight')}${count(data.games.length,'game')}</div></header>
     <nav class="story-links" aria-label="Story sections"><a href="#storyHall">Hall of Fame</a><a href="#storyHighlights">Highlights</a><a href="#storyResume">Résumé</a></nav>
     <section id="storyHall"><div class="story-heading"><h3>Hall of Fame</h3>${editable?'<button class="btn sm amber" id="storyAddAward">＋ Achievement</button>':''}</div><p class="muted-note">Championships, awards, personal bests and milestones.</p>
-    <div class="story-awards">${data.achievements.map(m=>`<article><span aria-hidden="true">🏆</span><time>${esc(fmtDate(m.milestone_date))}</time><h4>${esc(m.title)}</h4>${m.note?`<p>${esc(m.note)}</p>`:''}</article>`).join('')||'<p class="empty">Your first achievement belongs here. Add a title such as “League champions — Fall 2026.”</p>'}</div>
+    <div class="story-awards">${data.achievements.map(m=>`<article><span aria-hidden="true">🏆</span><time>${esc(fmtDate(m.milestone_date))}</time><h4>${esc(m.title)}</h4>${m.note?`<p>${esc(m.note)}</p>`:''}</article>`).join('')||(editable?'<p class="empty">Your first achievement belongs here. Add a title such as “League champions — Fall 2026.”</p>':'<p class="empty">No achievements saved yet.</p>')}</div>
     ${data.media.some(m=>m.kind==='photo')?'<h4>Story photos</h4><div class="story-photos">'+data.media.filter(m=>m.kind==='photo').map(photoMarkup).join('')+'</div>':''}</section>
-    <section id="storyHighlights"><div class="story-heading"><h3>Highlights</h3>${editable?'<button class="btn sm ghost" id="storyAddHighlight">＋ Photo or video</button>':''}</div><p class="muted-note">Your saved Journey videos, newest first. Add a caption such as “60-yard touchdown” and attach the clip to its game.</p>
-    <div class="story-clips">${videos.map(m=>`<article>${urls[m.path]?`<video controls playsinline preload="metadata" src="${esc(urls[m.path])}"></video>`:'<p>Video unavailable. Reopen the story to retry.</p>'}<h4>${esc(m.caption||'Untitled highlight')}</h4><p>${esc(fmtDate(m.taken_on||m.created_at?.split('T')[0]))}</p></article>`).join('')||'<p class="empty">Save a short game or practice clip to start your highlights.</p>'}</div><p class="muted-note">Combine clips using Edit a reel. AI coaching reviews require provider setup and a separate opt-in.</p></section>
+    <section id="storyHighlights"><div class="story-heading"><h3>Highlights</h3>${editable?'<button class="btn sm ghost" id="storyAddHighlight">＋ Photo or video</button>':''}</div><p class="muted-note">${editable?'Your saved Journey videos, newest first. Add a caption such as “60-yard touchdown” and attach the clip to its game.':'Videos saved to the Journey, newest first.'}</p>
+    <div class="story-clips">${videos.map(m=>`<article>${urls[m.path]?`<video controls playsinline preload="metadata" src="${esc(urls[m.path])}"></video>`:'<p>Video unavailable. Reopen the story to retry.</p>'}<h4>${esc(m.caption||'Untitled highlight')}</h4><p>${esc(fmtDate(storyClipDay(m)))}</p></article>`).join('')||(editable?'<p class="empty">Save a short game or practice clip to start your highlights.</p>':'<p class="empty">No videos saved yet.</p>')}</div>${editable?'<p class="muted-note">At the end of this page you can join clips into a highlight reel, or ask for an AI coaching review. A review is optional, and asks for your consent first.</p>':''}</section>
     ${data.contributions.length?'<section><h3>Approved story contributions</h3><div class="story-awards">'+data.contributions.map(c=>'<article><h4>'+esc(c.title)+'</h4><p>'+esc(c.note||'')+'</p><p class="muted-note">Approved by a parent</p></article>').join('')+'</div></section>':''}
     <section id="storyResume">${storyResumeHTML(athlete,data)}${editable?'<button class="btn ghost" id="storyExport">Save printable résumé</button><p class="muted-note">Downloads a text-only HTML file. Open it and use Print → Save as PDF. Review the contents before sharing.</p>':''}<p id="storyMessage" role="status"></p></section>
     ${editable?'<div class="story-links"><button class="btn ghost" id="storyCollab">Coach contributions &amp; sharing</button><button class="btn ghost" id="storyReel">Edit a highlight reel</button><button class="btn ghost" id="storyAI">AI coaching review</button></div>':''}
     <button class="btn ghost" id="storyClose">Back to Journey</button>`;
-  bg.querySelectorAll('.story-links a').forEach(link=>link.onclick=e=>{e.preventDefault();bg.querySelector(link.getAttribute('href')).scrollIntoView({behavior:'smooth',block:'start'});});
+  bg.querySelectorAll('.story-links a').forEach(link=>link.onclick=e=>{
+    // The keyboard and the screen reader go along, or the next press of Tab is back at the second link.
+    const to=bg.querySelector(link.getAttribute('href'));
+    e.preventDefault();to.tabIndex=-1;to.focus({preventScroll:true});
+    to.scrollIntoView({behavior:(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches)?'auto':'smooth',block:'start'});
+  });
   bg.querySelector('#storyClose').onclick=()=>bg.remove();
   if(editable){
     bg.querySelector('#storyCollab').onclick=()=>{if(!sameSession())return bg.remove();bg.remove();openStoryCollaboration();};

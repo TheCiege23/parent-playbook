@@ -9,17 +9,23 @@ function setup(tables=data(),hook=()=>{}){
   const calls=[],downloads=[];let mounted;
   const root={replaceChildren:h=>mounted=h,contains:h=>mounted===h};
   const document={createElement(){const elements={};return {innerHTML:'',querySelector:id=>elements[id]??=( {} ),querySelectorAll:()=>[]};}};
-  const sb={from(table){const filters=[],orders=[];let fields;
+  // public.roster_athletes(): the athletes on that roster, for the account that runs it.
+  const onRoster=({target_team})=>(tables.teams||[]).some(t=>t.id===target_team&&t.created_by===c.state.user.id)
+    ?(tables.athletes||[]).filter(a=>tables.team_memberships.some(m=>m.team_id===target_team&&m.athlete_id===a.id)):[];
+  const sb={from:table=>query(table,()=>tables[table]||[]),rpc:(name,args)=>query(name,()=>name==='roster_athletes'?onRoster(args):[])};
+  function query(table,rowsOf){const filters=[],orders=[];let fields;
     const q={select:s=>(fields=s,q),eq:(k,v)=>(filters.push(r=>r[k]===v),q),in:(k,vs)=>(filters.push(r=>vs.includes(r[k])),q),order:k=>(orders.push(k),q),async range(a,b){return execute(a,b);},async maybeSingle(){const r=await execute(0,0);return {...r,data:r.data?.[0]||null};}};
-    async function execute(a,b){calls.push({table,fields,start:a,end:b});const result=await hook(table,fields);if(result)return result;let rows=(tables[table]||[]).filter(r=>filters.every(f=>f(r)));for(const k of orders.reverse())rows=rows.slice().sort((x,y)=>String(x[k]).localeCompare(String(y[k])));return {data:rows.slice(a,b+1),error:null};}
+    async function execute(a,b){calls.push({table,fields,start:a,end:b});const result=await hook(table,fields);if(result)return result;let rows=rowsOf().filter(r=>filters.every(f=>f(r)));for(const k of orders.reverse())rows=rows.slice().sort((x,y)=>String(x[k]).localeCompare(String(y[k])));return {data:rows.slice(a,b+1),error:null};}
     return q;
-  }};
+  }
   const c=vm.createContext({console,Date,Map,Set,Number,JSON,document,root,sb,state:{user:{id:'owner'}},assessmentDownload:(...args)=>downloads.push(args),openOrgRoster(){}});
   vm.runInContext(`function esc(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}`,c);
   // org-composition is loaded here for the same reason index.html loads it first: org-insights
   // renders the shared-measurements section from it. It is optional at runtime and guarded, so
   // this also keeps the guard honest -- if it stopped being optional, these tests would say so.
-  for(const f of ['dates','maturity','body-outputs','scan-record','body-insights','org-composition','org-insights'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../js/'+f+'.js'),'utf8'),c);
+  // org.js holds the one way every roster screen asks for its athletes. Its own screen is stood in for afterwards.
+  for(const f of ['dates','maturity','body-outputs','scan-record','body-insights','org','org-composition','org-insights'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../js/'+f+'.js'),'utf8'),c);
+  c.openOrgRoster=()=>{};
   return {c,calls,downloads,host:()=>mounted,tables};
 }
 test('latest assessment keeps missing outputs missing and distinguishes legacy/empty/future records',()=>{
@@ -51,21 +57,48 @@ test('loader paginates measurements and checks team ownership before reading ros
   await assert.rejects(c.loadOrgInsights('team','stranger',()=>true),/not available/);
   assert.equal(calls.at(-1).table,'teams');assert.ok(!calls.some(x=>/media|coach_updates|guardians/.test(x.table)));
 });
+test('loader asks for four things about an athlete and never reads the child\'s record',async()=>{
+  const {c,calls}=setup();await c.loadOrgInsights('team','owner',()=>true);
+  assert.deepEqual(calls.filter(x=>x.table==='roster_athletes').map(x=>[x.fields,x.start,x.end]),[['id,first_name,birthdate,sex_at_birth',0,499]]);
+  assert.ok(!calls.some(x=>x.table==='athletes'));
+});
 test('loader deduplicates paginated memberships and only fetches measurements for visible athletes',async()=>{
   const tables=data();tables.team_memberships=Array.from({length:501},(_,i)=>({id:String(i).padStart(4,'0'),athlete_id:'a',team_id:'team'}));tables.measurements.push(row('leg_length',{row:{athlete_id:'outside'}}));
   const {c,calls}=setup(tables);const result=await c.loadOrgInsights('team','owner',()=>true);assert.equal(result.membershipCount,1);assert.equal(result.measurements.length,1);assert.equal(calls.filter(x=>x.table==='team_memberships').length,2);
 });
 test('query failures and stale sessions stop the loader rather than returning a partial roster',async()=>{
   const {c}=setup(data(),t=>t==='measurements'?{error:Error('Denied'),data:null}:null);await assert.rejects(c.loadOrgInsights('team','owner',()=>true),/Denied/);
-  let current=true;const other=setup(data(),t=>{if(t==='athletes')current=false;});await assert.rejects(other.c.loadOrgInsights('team','owner',()=>current),/View closed/);
+  let current=true;const other=setup(data(),t=>{if(t==='roster_athletes')current=false;});await assert.rejects(other.c.loadOrgInsights('team','owner',()=>current),/View closed/);
 });
 test('CSV export reloads access and cannot export an athlete removed from the roster',async()=>{
-  const {c,host,tables,downloads}=setup();await c.openOrgBodyInsights('team');assert.match(host().innerHTML,/Alex/);
-  tables.team_memberships=[];await host().querySelector('#oiExport').onclick();assert.equal(downloads.length,0);assert.match(host().innerHTML,/0 visible athletes/);
+  const {c,host,tables,downloads}=setup();await c.openOrgBodyInsights('team');assert.match(host().querySelector('#oiRows').innerHTML,/Alex/);
+  tables.team_memberships=[];await host().querySelector('#oiExport').onclick();assert.equal(downloads.length,0);assert.match(host().innerHTML,/0 visible athletes/);assert.doesNotMatch(host().querySelector('#oiRows').innerHTML,/Alex/);
+});
+test('the date changes the count and the list, and leaves the page and the field as they are',async()=>{
+  const {c,host}=setup();await c.openOrgBodyInsights('team');
+  const page=host().innerHTML,rows=()=>host().querySelector('#oiRows').innerHTML,pick=value=>{const e={target:{value}};host().querySelector('#oiDate').onchange(e);return e.target.value;};
+  assert.ok(page.includes('<strong id="oiRecorded">1 / 1</strong>'));assert.ok(rows().includes(c.fmtDate('2026-09-08')));
+  // The assessment is of September 8. A year is typed one digit at a time.
+  assert.equal(pick('2026-09-07'),'2026-09-07');assert.equal(host().querySelector('#oiRecorded').textContent,'0 / 1');assert.ok(!rows().includes(c.fmtDate('2026-09-08')));
+  assert.equal(pick('0002-09-08'),'0002-09-08');assert.equal(pick('2026-09-08'),'2026-09-08');
+  assert.equal(host().querySelector('#oiRecorded').textContent,'1 / 1');assert.ok(rows().includes(c.fmtDate('2026-09-08')));
+  assert.equal(pick('9999-01-01'),'2026-09-08','a day still to come is not taken');assert.equal(pick(''),'2026-09-08');
+  assert.equal(host().innerHTML,page,'nothing but the count and the list was drawn again');
 });
 test('athlete drill-down remains read-only and lost access cannot render cached measurements',async()=>{
   const {c,host,tables}=setup();await c.openOrgBodyAthlete('team','a','2026-09-09');assert.match(host().innerHTML,/Wingspan/);assert.ok(!host().innerHTML.includes('biScan'));assert.match(host().innerHTML,/Read-only/);
   tables.team_memberships=[];await c.openOrgBodyAthlete('team','a','2026-09-09');assert.match(host().innerHTML,/no longer available/);assert.ok(!host().innerHTML.includes('60 in'));
+});
+test('one athlete is not called "athletes", and a capture time is written out for the person reading it',async()=>{
+  const text=html=>html.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ');
+  const one=setup();await one.c.openOrgBodyInsights('team');
+  assert.match(text(one.host().innerHTML),/1 \/ 1 visible athlete with an assessment/);assert.match(text(one.host().innerHTML),/1 visible athlete from 1 unique roster membership\./);
+  const tables=data();tables.athletes.push({id:'b',first_name:'Blair'});tables.team_memberships.push({id:'second',athlete_id:'b',team_id:'team'});
+  const two=setup(tables);await two.c.openOrgBodyInsights('team');
+  assert.match(text(two.host().innerHTML),/1 \/ 2 visible athletes with an assessment/);assert.match(text(two.host().innerHTML),/2 visible athletes from 2 unique roster memberships\./);
+  await one.c.openOrgBodyAthlete('team','a','2026-09-09');
+  const page=text(one.host().innerHTML);
+  assert.ok(page.includes('Captured '+new Date('2026-09-08T12:00:00Z').toLocaleString()+' · photo-local'),page.slice(0,300));assert.ok(!page.includes('2026-09-08T12'));
 });
 test('an account/navigation change during export cannot download or overwrite the replacement screen',async()=>{
   let invalidate=false,c;const fixture=setup(data(),table=>{if(invalidate&&table==='measurements'){c.state.user.id='other-account';c.root.replaceChildren({innerHTML:'New account screen'});}});c=fixture.c;
@@ -82,7 +115,7 @@ test('loader and roster summary expose the authorized company copy state without
   const tables=data();tables.company_body_assessments=[{id:'copy',assessment_id:'scan-new',team_id:'team',athlete_id:'a',captured_at:'2026-09-08T12:00:00Z',saved_at:'2026-09-09T12:00:00Z',retention_until:'2027-09-09T23:59:59Z',record:{should_not_load:true}}];
   const {c,calls}=setup(tables),loaded=await c.loadOrgInsights('team','owner',()=>true),summary=c.oiSummaries(loaded,'2026-09-09')[0];
   assert.equal(summary.companyCount,1);assert.equal(summary.companyLatest.assessment_id,'scan-new');assert.equal(summary.companyLatest.record,undefined);
-  assert.match(c.oiTable([summary]),/Saved 2026-09-09/);assert.ok(calls.some(x=>x.table==='company_body_assessments'&&!x.fields.includes('record')));
+  assert.ok(c.oiTable([summary]).includes('Saved '+c.fmtDate('2026-09-09')));assert.ok(calls.some(x=>x.table==='company_body_assessments'&&!x.fields.includes('record')));
 });
 test('adult reference history loads metadata only and stays separate from athlete rows',async()=>{
   const tables=data();tables.company_reference_assessments=[{id:'reference-row',team_id:'team',assessment_id:'adult-001',subject_reference:'adult-reference-001',captured_at:'2026-09-08T12:00:00Z',saved_at:'2026-09-10T12:00:00Z',retention_until:'2026-10-10T23:59:59Z',consent_reference:'permission-001',adult_attested_at:'2026-09-10T11:59:00Z',record:{should_not_load:true}}];

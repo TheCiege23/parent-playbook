@@ -21,7 +21,9 @@ function adSportName(k){ return (state.ref&&state.ref.sports.find(s=>s.key===k)|
 
 async function openAdminDrills(){
   document.body.classList.remove('auth'); setAppBg();
-  root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading" style="border-top-color:var(--green);border-color:var(--line)"></div><div>Loading library…</div></div>`;
+  root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading"></div><div>Loading library…</div></div>`;
+  // The spinner is this call's mark, as in openMyOrg (js/org.js): once anything else has redrawn the page, stop.
+  const spin=root.firstElementChild, here=()=>root.firstElementChild===spin;
   try{ await loadRef(); }catch(err){ console.error(err); }
   try{
     let q=sb.from('drills').select('*').order('sport_key').order('band').order('sort');
@@ -29,7 +31,8 @@ async function openAdminDrills(){
     if(adBand)  q=q.eq('band',adBand);
     const { data, error }=await q;
     if(error) throw error; adDrills=data||[];
-  }catch(err){ console.error(err); return adminError(openAdminDrills); }
+  }catch(err){ console.error(err); if(here()) adminError(openAdminDrills,'Drill library'); return; }
+  if(!here()) return;
 
   const sports=(state.ref&&state.ref.sports)||[];
   const published=adDrills.filter(d=>d.status==='published').length;
@@ -37,7 +40,7 @@ async function openAdminDrills(){
 
   root.innerHTML = H`<div class="app-pad" style="padding-top:26px">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-      <h1 style="font-size:22px">Drill library</h1><button class="pill" id="adDone">Done</button>
+      <h1 style="font-size:22px">Drill library</h1><button class="pill" id="adDone" data-back="1">Done</button>
     </div>
     <p style="color:var(--muted);font-size:13px;margin:0 0 12px">${published} published · ${drafts} draft${drafts===1?'':'s'}. Published drills appear in a child's week ahead of the built-in library.</p>
 
@@ -55,24 +58,16 @@ async function openAdminDrills(){
     <button class="btn" id="adNew" style="margin-bottom:14px">+ New drill</button>
 
     ${adDrills.length? adDrills.map(d=>H`
-      <button class="card app-pad" data-ed="${esc(d.id)}" style="width:100%;text-align:left;display:block;margin-bottom:10px;border:none;cursor:pointer">
-        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px">
-          <div style="min-width:0">
-            <b style="font-size:15px">${esc(d.title)}</b>
-            <div style="color:var(--muted);font-size:12.5px;margin-top:2px">
-              ${esc(adSportName(d.sport_key))} · ${esc(adBandLabel(d.band))}${d.position_codes&&d.position_codes.length?' · '+esc(d.position_codes.join(', ')):''}
-            </div>
-            <div style="font-size:12px;margin-top:4px;color:${d.source_name?'var(--good)':'var(--danger)'}">
-              ${d.source_name?'✓ '+esc(d.source_name):'⚠ no source'}
-            </div>
-          </div>
-          <span class="pill" style="background:${d.status==='published'?'#E9F1EF':'var(--line)'};color:${d.status==='published'?'var(--good)':'var(--muted)'}">${d.status==='published'?'Live':'Draft'}</span>
-        </div>
+      <button class="card app-pad opens" data-ed="${esc(d.id)}">
+        <span><b>${esc(d.title)}</b>
+          <small>${esc(adSportName(d.sport_key))} · ${esc(adBandLabel(d.band))}${d.position_codes&&d.position_codes.length?' · '+esc(d.position_codes.join(', ')):''}</small>
+          <small style="color:${d.source_name?'var(--good)':'var(--danger)'}">${d.source_name?'✓ '+esc(d.source_name):'⚠ no source'}</small></span>
+        <span class="end"><span class="pill" style="background:${d.status==='published'?'#E9F1EF':'var(--line)'};color:${d.status==='published'?'var(--good)':'var(--muted)'}">${d.status==='published'?'Live':'Draft'}</span></span><i>›</i>
       </button>`).join('')
       : `<div class="card app-pad"><div class="empty">No drills yet for this filter. The built-in library covers these athletes until you add one.</div></div>`}
   </div>`;
 
-  $("#adDone").onclick=()=>renderApp('profile');
+  $("#adDone").onclick=()=>renderApp('account');
   $("#adSportSel").onchange=e=>{ adSport=e.target.value; openAdminDrills(); };
   $("#adBandSel").onchange=e=>{ adBand=e.target.value; openAdminDrills(); };
   $("#adNew").onclick=()=>adminEditDrill(null);
@@ -89,7 +84,7 @@ function adminEditDrill(id){
 
   root.innerHTML = H`<div class="app-pad" style="padding-top:26px">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-      <button class="pill" id="adBack">‹ Library</button>
+      <button class="pill" id="adBack" data-back="2">‹ Library</button>
       ${isNew?'':`<button class="btn sm ghost" id="adDel" style="color:var(--danger)">Delete</button>`}
     </div>
     <h1 style="font-size:22px;margin:0 0 14px">${isNew?'New drill':'Edit drill'}</h1>
@@ -191,8 +186,8 @@ function adRenderImages(){
       <div style="flex:1;min-width:0">
         <input class="adAlt" data-i="${i}" value="${esc(im.alt||'')}" placeholder="Describe this step — e.g. 'Ball tucked high against the ribs'"/>
       </div>
-      <button class="btn sm ghost adImgUp" data-i="${i}" title="Move up" style="color:var(--muted)">↑</button>
-      <button class="btn sm ghost adImgDel" data-i="${i}" style="color:var(--danger)">✕</button>
+      <button class="btn sm ghost adImgUp" data-i="${i}" title="Move up" aria-label="Move image ${i+1} up" style="color:var(--muted)">↑</button>
+      <button class="btn sm ghost adImgDel" data-i="${i}" title="Remove" aria-label="Remove image ${i+1}" style="color:var(--danger)">✕</button>
     </div>`).join('')
     : `<p style="font-size:12.5px;color:var(--muted);margin:0 0 10px">No images yet.</p>`;
   box.querySelectorAll('.adAlt').forEach(el=>el.oninput=()=>{ adImages[+el.dataset.i].alt=el.value; });
@@ -206,6 +201,7 @@ function adRenderImages(){
 const adList = v => String(v||'').split(/[\n,]/).map(s=>s.trim()).filter(Boolean);
 
 async function adminSaveDrill(id,btn){
+  const page=root.firstElementChild;
   const err=$("#dErr"); err.textContent='';
   const row={
     sport_key: $("#dSport").value || null,
@@ -252,20 +248,22 @@ async function adminSaveDrill(id,btn){
     err.textContent = /drills_published_needs_source/.test(error.message||'')
       ? 'A published drill needs a source. Add one, or set the status to Draft.'
       : (error.message||'Could not save');
+    if(root.firstElementChild!==page) toast('That drill was not saved. Open the library and try again.');   // they have gone back
     btn.innerHTML=label; btn.disabled=false; return;
   }
   // Children's weeks are built from the cached copy, so refresh it before leaving.
   state.ref=null; try{ await loadRef(); }catch(e){ console.error(e); }
   toast(id?'Drill saved':'Drill created');
-  openAdminDrills();
+  if(root.firstElementChild===page) openAdminDrills();   // unless they have gone back meanwhile
 }
 
 async function adminDeleteDrill(id){
+  const page=root.firstElementChild;
   const d=adDrills.find(x=>x.id===id);
   if(!confirm('Delete "'+((d&&d.title)||'this drill')+'"? Children currently doing it will fall back to the built-in library.')) return;
   const { error }=await sb.from('drills').delete().eq('id',id);
   if(error){ console.error(error); toast(error.message||'Could not delete'); return; }
   state.ref=null; try{ await loadRef(); }catch(e){ console.error(e); }
   toast('Drill deleted');
-  openAdminDrills();
+  if(root.firstElementChild===page) openAdminDrills();
 }

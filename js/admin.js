@@ -8,17 +8,17 @@ let adminQuery = '';
 const ADMIN_PENDING = ['submitted','in_review','needs_info'];
 const ADMIN_PAGE = 200;
 
-// Inline failure inside the admin screen. bootError() replaced the whole app with a
-// reload screen, so one flaky request threw the admin out of everything with no way back.
-function adminError(retry){
+// Inline failure inside a page of its own: these, the camps and the athlete's details. bootError() replaced the
+// whole app with a reload screen, so one flaky request threw the person out of everything with no way back.
+function adminError(retry, title='Trainer review', from='account'){
   root.innerHTML = H`<div class="app-pad" style="padding-top:26px">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-      <h1 style="font-size:22px">Trainer review</h1><button class="pill" id="adminDone">Done</button>
+      <h1 style="font-size:22px">${esc(title)}</h1><button class="pill" id="adminDone" data-back="1">Done</button>
     </div>
     <div class="card app-pad"><div class="empty">Couldn't load. Check your connection and retry.</div>
       <button class="btn ghost" id="adminRetry" style="margin-top:12px">Retry</button></div>
   </div>`;
-  $("#adminDone").onclick=()=>renderApp('profile');
+  $("#adminDone").onclick=()=>renderApp(from);
   $("#adminRetry").onclick=retry;
 }
 
@@ -35,7 +35,9 @@ function adminStatusPill(s){
 // ---- queue list ----
 async function openAdminQueue(){
   document.body.classList.remove('auth'); setAppBg();
-  root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading" style="border-top-color:var(--green);border-color:var(--line)"></div><div>Loading queue…</div></div>`;
+  root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading"></div><div>Loading queue…</div></div>`;
+  // The spinner is this call's mark, as in openMyOrg (js/org.js): once anything else has redrawn the page, stop.
+  const spin=root.firstElementChild, here=()=>root.firstElementChild===spin;
   let rows=[];
   try{
     let q=sb.from('trainer_profiles').select('id,display_name,city,region,status,submitted_at')
@@ -43,7 +45,8 @@ async function openAdminQueue(){
     if(adminFilter==='pending') q=q.in('status',ADMIN_PENDING);
     const { data, error }=await q;
     if(error) throw error; rows=data||[];
-  }catch(err){ console.error(err); return adminError(openAdminQueue); }
+  }catch(err){ console.error(err); if(here()) adminError(openAdminQueue); return; }
+  if(!here()) return;
   const capped = rows.length>=ADMIN_PAGE;
   const pendingCount = rows.filter(r=>ADMIN_PENDING.includes(r.status)).length;
   const needle = adminQuery.trim().toLowerCase();
@@ -53,28 +56,24 @@ async function openAdminQueue(){
   root.innerHTML = H`<div class="app-pad" style="padding-top:26px">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
       <h1 style="font-size:22px">Trainer review</h1>
-      <button class="pill" id="adminDone">Done</button>
+      <button class="pill" id="adminDone" data-back="1">Done</button>
     </div>
     <p style="color:var(--muted);font-size:13px;margin:0 0 12px">${adminFilter==='pending'?`${rows.length} awaiting review`:`${pendingCount} pending · ${rows.length} total`}</p>
-    <div class="chipgrid" id="afilter" style="grid-template-columns:1fr 1fr;margin-bottom:10px">
+    <div class="chipgrid" id="afilter" role="group" aria-label="Show" style="grid-template-columns:1fr 1fr;margin-bottom:10px">
       <div class="chip ${adminFilter==='pending'?'on':''}" role="button" tabindex="0" data-f="pending">Pending</div>
       <div class="chip ${adminFilter==='all'?'on':''}" role="button" tabindex="0" data-f="all">All</div>
     </div>
-    <div class="field" style="margin-bottom:10px"><input id="asearch" placeholder="Search name or city…" value="${esc(adminQuery)}"/></div>
+    <div class="field" style="margin-bottom:10px"><input id="asearch" aria-label="Search by name or city" placeholder="Search name or city…" value="${esc(adminQuery)}"/></div>
     ${capped?`<p style="font-size:11.5px;color:#9a4a12;margin:0 0 10px">Showing the oldest ${ADMIN_PAGE} — narrow with search or the Pending filter.</p>`:''}
     ${shown.length? shown.map(r=>H`
-      <button class="card app-pad" data-id="${esc(r.id)}" style="width:100%;text-align:left;display:block;margin-bottom:10px;border:none;cursor:pointer">
-        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px">
-          <div style="min-width:0">
-            <b style="font-size:15px">${esc(r.display_name||'(no name)')}</b>
-            <div style="color:var(--muted);font-size:12.5px;margin-top:2px">${esc([r.city,r.region].filter(Boolean).join(', ')||'—')} · applied ${adminFmt(r.submitted_at)}</div>
-          </div>
-          ${adminStatusPill(r.status)}
-        </div>
+      <button class="card app-pad opens" data-id="${esc(r.id)}">
+        <span><b>${esc(r.display_name||'(no name)')}</b>
+          <small>${esc([r.city,r.region].filter(Boolean).join(', ')||'—')} · applied ${adminFmt(r.submitted_at)}</small></span>
+        <span class="end">${adminStatusPill(r.status)}</span><i>›</i>
       </button>`).join('')
       : `<div class="card app-pad"><div class="empty">${needle?'No match for “'+esc(adminQuery)+'”.':(adminFilter==='pending'?'Nothing awaiting review. 🎉':'No trainer applications yet.')}</div></div>`}
   </div>`;
-  $("#adminDone").onclick=()=>renderApp('profile');
+  $("#adminDone").onclick=()=>renderApp('account');
   $("#afilter").querySelectorAll('.chip').forEach(c=>c.onclick=()=>{ adminFilter=c.dataset.f; openAdminQueue(); });
   { const s=$("#asearch"); if(s){ s.oninput=()=>{ adminQuery=s.value; };
       s.onkeydown=e=>{ if(e.key==='Enter'){ e.preventDefault(); openAdminQueue().then(()=>{ const n=$("#asearch"); if(n){ n.focus(); n.setSelectionRange(n.value.length,n.value.length); } }); } }; } }
@@ -89,18 +88,24 @@ async function adminSignDoc(path){
 
 // ---- single application detail ----
 async function adminReviewTrainer(id){
-  root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading" style="border-top-color:var(--green);border-color:var(--line)"></div><div>Loading…</div></div>`;
+  root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading"></div><div>Loading…</div></div>`;
+  // The spinner is this call's mark, as in openMyOrg (js/org.js): once anything else has redrawn the page, stop.
+  const spin=root.firstElementChild, here=()=>root.firstElementChild===spin;
   let prof,sports,creds,vers,actions;
   try{
-    const [p,s,c,v,a]=await Promise.all([
+    const reads=await Promise.all([
       sb.from('trainer_profiles').select('*').eq('id',id).maybeSingle(),
       sb.from('trainer_sports').select('*').eq('trainer_id',id),
       sb.from('trainer_credentials').select('*').eq('trainer_id',id),
       sb.from('trainer_verifications').select('*').eq('trainer_id',id),
       sb.from('trainer_review_actions').select('*').eq('trainer_id',id).order('created_at',{ascending:false}),
     ]);
+    // Unchecked, a read that failed said "Not found", or showed screening that has been done as not started.
+    const failed=reads.find(r=>r.error); if(failed) throw failed.error;
+    const [p,s,c,v,a]=reads;
     prof=p.data; sports=s.data||[]; creds=c.data||[]; vers=v.data||[]; actions=a.data||[];
-  }catch(err){ console.error(err); return adminError(()=>adminReviewTrainer(id)); }
+  }catch(err){ console.error(err); if(here()) adminError(()=>adminReviewTrainer(id)); return; }
+  if(!here()) return;
   if(!prof){ toast('Not found'); return openAdminQueue(); }
 
   // sign private docs
@@ -109,6 +114,7 @@ async function adminReviewTrainer(id){
   // Every screening kind can carry a document, not just identity.
   const verUrls={};
   for(const v of vers){ if(v.doc_path) verUrls[v.kind]=await adminSignDoc(v.doc_path); }
+  if(!here()) return;
 
   const sportName=k=>state.ref?.sports.find(x=>x.key===k)?.name||k;
   const KIND=[['identity','Identity'],['background_check','Background check'],['safesport','SafeSport training']];
@@ -143,8 +149,8 @@ async function adminReviewTrainer(id){
       </div>
       ${priorFail(k)&&st!=='failed'?`<p style="font-size:12px;color:var(--danger);margin:6px 2px 0"><b>⚠ This check was failed on a previous submission.</b> Check the review history below before passing it.</p>`:''}
       ${k==='background_check'?H`<div style="display:flex;gap:6px;margin-top:8px">
-        <input id="prov_${k}" placeholder="Provider (e.g. Checkr)" value="${esc(v.provider||'')}" style="flex:1;min-width:0"/>
-        <input id="ref_${k}" placeholder="Report ID" value="${esc(v.external_ref||'')}" style="flex:1;min-width:0"/>
+        <input id="prov_${k}" aria-label="Provider" placeholder="Provider (e.g. Checkr)" value="${esc(v.provider||'')}" style="flex:1;min-width:0"/>
+        <input id="ref_${k}" aria-label="Report ID" placeholder="Report ID" value="${esc(v.external_ref||'')}" style="flex:1;min-width:0"/>
       </div>`:''}
       ${needsExp?H`<div class="field" style="margin-top:8px;margin-bottom:0">
         <label>Expires${k==='background_check'?' (re-screen by)':''}</label>
@@ -158,7 +164,7 @@ async function adminReviewTrainer(id){
 
   root.innerHTML = H`<div class="app-pad" style="padding-top:22px">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-      <button class="pill" id="back">‹ Queue</button>${adminStatusPill(prof.status)}
+      <button class="pill" id="back" data-back="2">‹ Queue</button>${adminStatusPill(prof.status)}
     </div>
     <h1 style="font-size:22px;margin:0 0 2px">${esc(prof.display_name||'(no name)')}</h1>
     <p style="color:var(--muted);font-size:13px;margin:0 0 14px">${esc([prof.city,prof.region,prof.postal_code].filter(Boolean).join(', ')||'—')} · applied ${adminFmt(prof.submitted_at)}</p>
@@ -169,7 +175,7 @@ async function adminReviewTrainer(id){
       <div class="mrow"><span>Experience</span><b>${prof.years_experience!=null?esc(prof.years_experience)+' yrs':'—'}</b></div>
       <div class="mrow"><span>Rate</span><b>${prof.base_rate_cents!=null?'$'+(prof.base_rate_cents/100):'—'}${prof.base_rate_cents!=null?'/hr':''}</b></div>
       <div class="mrow"><span>Radius / virtual</span><b>${prof.service_radius_km!=null?esc(prof.service_radius_km)+' mi':'—'}${prof.offers_virtual?' · virtual':''}</b></div>
-      ${prof.headline?`<div class="mrow"><span>Headline</span><b style="max-width:60%;text-align:right">${esc(prof.headline)}</b></div>`:''}
+      ${prof.headline?`<div class="mrow"><span>Headline</span><b>${esc(prof.headline)}</b></div>`:''}
       ${prof.bio?`<p style="font-size:13px;color:var(--ink);margin:10px 0 0;line-height:1.5">${esc(prof.bio)}</p>`:''}
     </div>
 
@@ -243,7 +249,10 @@ function verErr(msg){
   el.textContent=msg||''; el.style.display=msg?'block':'none';
 }
 
+// Each decision below draws the review again when it is saved, unless they have gone back meanwhile: the page they left
+// used to open itself over the one they had gone to. `page` is what was shown when the decision was made.
 async function adminSetVerification(id,kind,status){
+  const page=root.firstElementChild;
   verErr('');
   const patch={ status, reviewed_by:state.user.id };
   if(status==='passed'||status==='failed') patch.completed_at=new Date().toISOString();
@@ -274,7 +283,7 @@ async function adminSetVerification(id,kind,status){
   // Log it. `reviewed_by` on the row is overwritten by the next admin who touches it,
   // so without this there's no durable record of who cleared a child-safety check.
   await adminLog(id,'verification:'+kind+':'+status,null);
-  adminReviewTrainer(id);
+  if(root.firstElementChild===page) adminReviewTrainer(id);
 }
 
 // A review decision the applicant never hears about stalls the queue and leaves them
@@ -294,7 +303,7 @@ async function adminLog(id,action,note){
 }
 
 async function adminApprove(id){
-  const now=new Date().toISOString();
+  const now=new Date().toISOString(), page=root.firstElementChild;
   // review_note cleared: whatever we last asked them for, they're approved now.
   const { error }=await sb.from('trainer_profiles').update({ status:'approved', approved_at:now, approved_by:state.user.id, review_note:null, updated_at:now }).eq('id',id);
   // Approval is gated in the database on all three checks being passed and in
@@ -303,20 +312,21 @@ async function adminApprove(id){
   await adminLog(id,'approved',null);
   await notifyTrainerReview(id,'approved');
   toast('Trainer approved ✅');
-  adminReviewTrainer(id);
+  if(root.firstElementChild===page) adminReviewTrainer(id);
 }
 async function adminReinstate(id){
-  const now=new Date().toISOString();
+  const now=new Date().toISOString(), page=root.firstElementChild;
   const { error }=await sb.from('trainer_profiles').update({ status:'approved', suspended_reason:null, review_note:null, updated_at:now }).eq('id',id);
   if(error){ console.error(error); toast('Could not reinstate'); return; }
   await adminLog(id,'reinstated',null);
   await notifyTrainerReview(id,'reinstated');
   toast('Reinstated');
-  adminReviewTrainer(id);
+  if(root.firstElementChild===page) adminReviewTrainer(id);
 }
 
 // note/confirm dialog for needs_info / rejected / suspended
 function adminNote(id,status,title,placeholder,danger){
+  const page=root.firstElementChild;
   const bg=sheet(H`<h3>${esc(title)}</h3>
     <div class="field" style="margin-top:10px"><label>Note ${status==='needs_info'?'(sent context, internal)':'(optional)'}</label>
       <textarea id="anote" rows="3" placeholder="${esc(placeholder)}"></textarea></div>
@@ -339,6 +349,6 @@ function adminNote(id,status,title,placeholder,danger){
     if(error){ console.error(error); toast('Could not update'); e.target.innerHTML='Confirm'; e.target.disabled=false; return; }
     await adminLog(id,status,note);
     await notifyTrainerReview(id,status);
-    bg.remove(); toast('Saved'); adminReviewTrainer(id);
+    bg.remove(); toast('Saved'); if(root.firstElementChild===page) adminReviewTrainer(id);
   };
 }

@@ -138,10 +138,12 @@ function growthVelocity(rows){
     .sort((a, b) => b.d - a.d);
   if(pts.length < 2) return null;
   const latest = pts[0];
-  // Walk back to the first reading far enough away to be meaningful.
-  const prior = pts.find(p => (latest.d - p.d) / 86400000 >= MIN_SPAN_DAYS);
+  // Walk back to the first reading far enough away to be meaningful. In whole days: the day the clocks go forward has
+  // 23 hours, and two readings exactly 120 days apart with that day between them did not count.
+  const back = p => Math.round((latest.d - p.d) / 86400000);
+  const prior = pts.find(p => back(p) >= MIN_SPAN_DAYS);
   if(!prior) return null;
-  const days = (latest.d - prior.d) / 86400000;
+  const days = back(prior);
   const gainIn = latest.v - prior.v;
   const inPerYear = gainIn * (365.25 / days);
   // Shrinking means somebody mis-measured, not that a child got shorter.
@@ -268,8 +270,9 @@ function pctCurveSVG(pct){
   for(let i = 0; i <= 60; i++){ const z = -2.5 + (i/60)*5;
     d += (i ? 'L' : 'M') + x(z).toFixed(1) + ' ' + y(z).toFixed(1); }
   const mz = zOf(pct), mx = x(mz), my = y(mz);
+  // The label used to add "th" to the rounded number, so a screen reader heard "22th", "0th" and "100th".
   return `<svg class="pct-curve" viewBox="0 0 ${W} ${H}" role="img"
-    aria-label="Height for age, ${Math.round(pct)}th percentile on a normal distribution">
+    aria-label="Height for age, ${esc(ordinalPct(pct))} percentile on a normal distribution">
     <path class="bell" d="${d}"/>
     <line class="mark" x1="${mx.toFixed(1)}" y1="${my.toFixed(1)}" x2="${mx.toFixed(1)}" y2="${H-4}"/>
     <circle class="dot" cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="4"/>
@@ -314,9 +317,15 @@ function growthCard(mat, a){
   const tr = mat.track;
   const bits = [];
 
+  // ordinalPct() answers "below the 1st" or "above the 99th" at the ends of the chart. The crossing
+  // sentence put "the" in front of whatever came back, so it read "from the below the 1st".
+  const thePct = p => { const o = ordinalPct(p); return (/^\d/.test(o) ? 'the ' : '') + o; };
+
   // 1. Height for age — a position on a distribution.
   if(tr && tr.latest){
-    const p = Math.round(tr.latest.pct);
+    // Kept between 1 and 99. Rounding alone gave "Taller than about 100 out of every 100 boys"
+    // at the top of the chart and "about 0 out of every 100" at the bottom.
+    const p = Math.min(99, Math.max(1, Math.round(tr.latest.pct)));
     bits.push(H`<div class="pct-card">
       <div class="k">Height for age</div>
       <h4>${esc(ordinalPct(tr.latest.pct))} percentile</h4>
@@ -336,7 +345,7 @@ function growthCard(mat, a){
         <div><b>${esc(ordinalPct(tr.prior.pct))} → ${esc(ordinalPct(tr.latest.pct))}</b>
           <span>over ${tr.crossed.months} months</span></div>
       </div>
-      <p>${nm} has moved from the ${esc(ordinalPct(tr.prior.pct))} to the ${esc(ordinalPct(tr.latest.pct))}.
+      <p>${nm} has moved from ${esc(thePct(tr.prior.pct))} to ${esc(thePct(tr.latest.pct))}.
         Children normally track along roughly the same line, so a shift this size is worth mentioning at the
         next check-up — ${tr.crossed.dir==='up'
           ? "usually it's simply a growth spurt arriving."
@@ -513,43 +522,50 @@ function openGrowthInputs(cur, sportRow, onSaved){
     const num=v=>{ const s=String(v||'').trim(); if(!s) return null;
                    const n=Number(s); return isFinite(n)?n:NaN; };
     const m=num(bg.querySelector('#gxM').value), f=num(bg.querySelector('#gxF').value);
+    // Read here so it is checked before anything is written. A height that was not a number
+    // ("4 ft 2") used to be skipped without a word, and the sheet closed as if it had been saved.
+    const hIn=num(bg.querySelector('#gxH').value);
     const cut=String(bg.querySelector('#gxC').value||'').trim();
 
-    if(Number.isNaN(m)||Number.isNaN(f)) { err.textContent='Heights need to be numbers, in inches.'; return; }
+    if(Number.isNaN(m)||Number.isNaN(f)||Number.isNaN(hIn)) { err.textContent='Heights need to be numbers, in inches.'; return; }
     // Reject out-of-range rather than storing it — the DB constraint would refuse
     // anyway, and a clear sentence beats a Postgres error.
     for(const [v,who] of [[m,'mother'],[f,'father']])
       if(v!==null && (v<48||v>84)) { err.textContent=`That ${who}'s height looks off — we expect inches, roughly 48 to 84.`; return; }
+    if(hIn!==null && (hIn<20||hIn>84)) { err.textContent="That height looks off — we expect inches, roughly 20 to 84."; return; }
     if(cut && !/^\d{2}-\d{2}$/.test(cut)) { err.textContent='Cut-off should look like 08-01 (month-day).'; return; }
 
     e.target.innerHTML='<span class="spinner" role="status" aria-label="Loading"></span>'; e.target.disabled=true;
+    // Up to three writes, one after another, all for this child. Each asked who was open when its turn came, and closing
+    // the sheet and switching in between put one child's height on another's record.
+    const athleteId=state.active.id;
+    // A failed write used to be logged and nothing else: the sheet closed as if everything had
+    // been saved. Now the sheet stays open and says which part did not save.
+    const failed=(what,error)=>{ console.error(error); err.textContent='Could not save'+what+'. '+(error.message||'');
+                                 e.target.innerHTML='Save'; e.target.disabled=false; };
     const upd={};
     if(sex) upd.sex_at_birth=sex;
     if(m!==null) upd.mother_height_in=m;
     if(f!==null) upd.father_height_in=f;
     if(Object.keys(upd).length){
-      const { error }=await sb.from('athletes').update(upd).eq('id',state.active.id);
-      if(error){ console.error(error); err.textContent='Could not save. '+(error.message||'');
-                 e.target.innerHTML='Save'; e.target.disabled=false; return; }
-    }
-    const hIn = num(bg.querySelector('#gxH').value);
-    if(!Number.isNaN(hIn) && hIn !== null){
-      if(hIn < 20 || hIn > 84){
-        err.textContent = "That height looks off — we expect inches, roughly 20 to 84.";
-        e.target.innerHTML='Save'; e.target.disabled=false; return;
-      }
-      // Written to `measurements`, not somewhere new — the trend bars, the velocity and
-      // the percentile track all read that table already.
-      const { error }=await sb.from('measurements').insert({
-        athlete_id:state.active.id, metric_key:'height', value:hIn, unit:'in',
-        measured_on:todayISO(), source:'manual',
-        created_by:state.user.id });
-      if(error) console.error(error);   // non-fatal: the rest of the save still stands
+      const { error }=await sb.from('athletes').update(upd).eq('id',athleteId);
+      if(error) return failed('',error);
     }
     if(cut && sportRow && sportRow.sport_key){
       const { error }=await sb.from('athlete_sports').update({age_cutoff_md:cut})
-        .eq('athlete_id',state.active.id).eq('sport_key',sportRow.sport_key);
-      if(error) console.error(error);   // non-fatal: relative age just stays hidden
+        .eq('athlete_id',athleteId).eq('sport_key',sportRow.sport_key);
+      if(error) return failed(' the league cut-off',error);
+    }
+    // The height goes last because it is the one write that adds a row. Saving again after
+    // another part failed repeats the updates above harmlessly, but must not add today's height twice.
+    if(hIn!==null){
+      // Written to `measurements`, not somewhere new — the trend bars, the velocity and
+      // the percentile track all read that table already.
+      const { error }=await sb.from('measurements').insert({
+        athlete_id:athleteId, metric_key:'height', value:hIn, unit:'in',
+        measured_on:todayISO(), source:'manual',
+        created_by:state.user.id });
+      if(error) return failed(' the height',error);
     }
     bg.remove();
     if(typeof onSaved==='function') onSaved(); else renderApp('growth');

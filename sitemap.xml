@@ -6,4 +6,5 @@
   <url><loc>https://playbookbp.com/organizations</loc><changefreq>monthly</changefreq><priority>0.5</priority></url>
   <url><loc>https://playbookbp.com/privacy</loc><changefreq>yearly</changefreq><priority>0.3</priority></url>
   <url><loc>https://playbookbp.com/terms</loc><changefreq>yearly</changefreq><priority>0.3</priority></url>
+  <url><loc>https://playbookbp.com/datadeletion</loc><changefreq>yearly</changefreq><priority>0.3</priority></url>
 </urlset>

@@ -2363,6 +2363,238 @@ add('IC04','invite-code','issuing a code unlocks a new invite and a correct code
     end$$; reset role; select (accepted_at is not null)::text || ':' || code_attempts::text
       from public.athlete_invites where token='synthetic-issued';`,expect:'ok',expectOut:'true:3'});
 
+// =========================================================== AH. an administrator's two review queues
+//
+// Camps & clinics and Team Connect safety are where an administrator decides about something another account wrote. The
+// update policies admitted an administrator and the read policies did not, so neither queue could show anyone else's
+// row, and an UPDATE with a WHERE clause found nothing to change. The rules are in 20261223180000_admin_review_queues.sql.
+// The administrator here is the seeded one, with no household, roster or child, so nothing is visible for another reason.
+const APP_ADMIN = '74ea7be3-beb7-4c95-9594-ca8047a11f54';
+const asAppAdmin = { role: 'authenticated', claims: APP_ADMIN };
+const MSG_FLAGGED = 'ae000000-0000-4000-8000-000000000001';
+const MSG_REPORTED = 'ae000000-0000-4000-8000-000000000002';
+const MSG_ORDINARY = 'ae000000-0000-4000-8000-000000000003';
+const REVIEW_IDS = `array['${MSG_FLAGGED}', '${MSG_REPORTED}', '${MSG_ORDINARY}']::uuid[]`;
+const reportAs = (guardian, update, reason = 'Synthetic reason.') =>
+  `insert into public.coach_update_reports(update_id, reported_by, reason) values ('${update}', '${guardian}', '${reason}')`;
+// One connected coach, one child, three messages: one the automatic check flags, one a parent reports, one neither.
+const reviewMessages = connectedCoach + `insert into public.coach_updates(id, athlete_id, sender_id, body) values
+    ('${MSG_FLAGGED}', '${ATH_A}', '${COACH_D}', 'Synthetic: this stays just between us.'),
+    ('${MSG_REPORTED}', '${ATH_A}', '${COACH_D}', 'Synthetic message a parent reports.'),
+    ('${MSG_ORDINARY}', '${ATH_A}', '${COACH_D}', 'Synthetic message nobody minds.');`
+  + reportAs(MEMBER_C, MSG_REPORTED) + ';';
+const messagesSeen = `select coalesce(string_agg(case id when '${MSG_FLAGGED}' then 'flagged' when '${MSG_REPORTED}' then 'reported' else 'ordinary' end, ',' order by id), '(none)')
+  from public.coach_updates where id = any (${REVIEW_IDS});`;
+const reviewNames = `select coalesce(string_agg(athlete_name || ' from ' || coalesce(sender_name, '(no name)'), '; ' order by update_id), '(none)')
+  from public.coach_update_review_names(${REVIEW_IDS});`;
+const decideCamp = status => `with u as (update public.camps set status = '${status}', reviewed_by = '${APP_ADMIN}', reviewed_at = now()
+  where created_by = '${MEMBER_C}' returning id) select count(*)::text from u;`;
+
+add('AH01', 'admin-queues', 'THE CASE: an administrator sees a camp listing that another account submitted',
+  { setup: campInsert(), ...asAppAdmin,
+    sql: `select count(*)::text from public.camps where created_by = '${MEMBER_C}' and status = 'pending';`, expect: 'ok', expectOut: '1' });
+add('AH02', 'admin-queues', 'THE CASE: and can approve it',
+  { setup: campInsert(), ...asAppAdmin, sql: decideCamp('approved'), expect: 'ok', expectOut: '1' });
+add('AH03', 'admin-queues', 'THE CASE: or reject it, and still finds it among the decided ones',
+  { setup: campInsert(), ...asAppAdmin,
+    sql: decideCamp('rejected') + `select count(*)::text from public.camps where created_by = '${MEMBER_C}' and status = 'rejected';`,
+    expect: 'ok', expectOut: '1' });
+add('AH04', 'admin-queues', "an account that is not an administrator sees nobody else's pending listing and approves none",
+  { setup: campInsert(), role: 'authenticated', claims: ADMIN_B,
+    sql: `with u as (update public.camps set status = 'approved' where created_by = '${MEMBER_C}' returning id)
+      select (select count(*) from public.camps where created_by = '${MEMBER_C}')::text || ',' || (select count(*) from u)::text;`,
+    expect: 'ok', expectOut: '0,0' });
+add('AH05', 'admin-queues', 'a signed-out visitor still gets the approved directory, and only that',
+  { setup: campInsert() + `update public.camps set status = 'approved' where created_by = '${MEMBER_C}';` + campInsert(), role: 'anon',
+    sql: `select coalesce(string_agg(status, ','), '(none)') from public.camps;`, expect: 'ok', expectOut: 'approved' });
+
+add('AH06', 'admin-queues', 'THE CASE: an administrator sees the flagged message and the reported one, and not the one that is neither',
+  { setup: reviewMessages, ...asAppAdmin, sql: messagesSeen, expect: 'ok', expectOut: 'flagged,reported' });
+add('AH07', 'admin-queues', 'THE CASE: and can clear a flag',
+  { setup: reviewMessages, ...asAppAdmin,
+    sql: `with u as (update public.coach_updates set admin_reviewed = true where id = '${MSG_FLAGGED}' returning id) select count(*)::text from u;`,
+    expect: 'ok', expectOut: '1' });
+add('AH08', 'admin-queues', 'a message stays readable once its report is closed and its flag cleared',
+  { setup: reviewMessages + `update public.coach_update_reports set status = 'dismissed'; update public.coach_updates set admin_reviewed = true;`,
+    ...asAppAdmin, sql: messagesSeen, expect: 'ok', expectOut: 'flagged,reported' });
+add('AH09', 'admin-queues', "a parent can still report a message: the two tables' policies do not call each other in a circle",
+  { setup: reviewMessages, ...asScanParent, sql: reportAs(MEMBER_C, MSG_FLAGGED) + ' returning status;', expect: 'ok', expectOut: 'open' });
+add('AH10', 'admin-queues', "the child's family still sees every message",
+  { setup: reviewMessages, ...asScanParent, sql: messagesSeen, expect: 'ok', expectOut: 'flagged,reported,ordinary' });
+add('AH11', 'admin-queues', 'an unrelated account still sees none of them',
+  { setup: reviewMessages, role: 'authenticated', claims: ADMIN_B, sql: messagesSeen, expect: 'ok', expectOut: '(none)' });
+add('AH12', 'admin-queues', 'THE CASE: the queue can name the child and the sender, for its own two messages only',
+  { setup: reviewMessages, ...asAppAdmin, sql: reviewNames, expect: 'ok',
+    expectOut: 'SyntheticRosterA from synthetic coach D; SyntheticRosterA from synthetic coach D' });
+add('AH13', 'admin-queues', 'a message whose sender has deleted their account is still listed',
+  { setup: reviewMessages + `update public.coach_updates set sender_id = null where id = '${MSG_FLAGGED}';`, ...asAppAdmin,
+    sql: reviewNames, expect: 'ok', expectOut: 'SyntheticRosterA from (no name); SyntheticRosterA from synthetic coach D' });
+add('AH14', 'admin-queues', 'the sender gets no names from it, and is not told that a message was reported',
+  { setup: reviewMessages, ...asCoach,
+    sql: `select (select count(*) from public.coach_update_review_names(${REVIEW_IDS}))::text || ',' || private.coach_update_is_reported('${MSG_REPORTED}')::text;`,
+    expect: 'ok', expectOut: '0,false' });
+add('AH15', 'admin-queues', "nor does the child's own family, which already has them",
+  { setup: reviewMessages, ...asScanParent, sql: reviewNames, expect: 'ok', expectOut: '(none)' });
+add('AH16', 'admin-queues', 'a signed-out visitor cannot call it',
+  { setup: reviewMessages, role: 'anon', sql: reviewNames, expect: 'error', expectError: /permission denied for function coach_update_review_names/ });
+const sendAs = (sender, reviewed) => `insert into public.coach_updates(id, athlete_id, sender_id, body${reviewed ? ', admin_reviewed' : ''})
+  values ('${MSG_FLAGGED}', '${ATH_A}', '${sender}', 'Synthetic: this stays just between us.'${reviewed ? ', true' : ''})`;
+add('AH17', 'admin-queues', 'THE CASE: a coach cannot send a message marked as already reviewed, which kept it out of the queue',
+  { setup: connectedCoach, ...asCoach, sql: sendAs(COACH_D, true) + ';',
+    expect: 'error', expectError: /new row violates row-level security policy "cu_insert_unreviewed" for table "coach_updates"/ });
+add('AH18', 'admin-queues', 'nor can a parent',
+  { setup: connectedCoach, ...asScanParent, sql: sendAs(MEMBER_C, true) + ';', expect: 'error', expectError: /cu_insert_unreviewed/ });
+add('AH19', 'admin-queues', 'the same message sent the ordinary way goes through, flagged and waiting for an administrator',
+  { setup: connectedCoach, ...asCoach, sql: sendAs(COACH_D, false) + ` returning auto_flagged::text || ',' || admin_reviewed::text;`,
+    expect: 'ok', expectOut: 'true,false' });
+add('AH20', 'admin-queues', 'the new rule does not let anybody in: an account with no connection to the child still cannot send',
+  { setup: connectedCoach, role: 'authenticated', claims: ADMIN_B, sql: sendAs(ADMIN_B, false) + ';',
+    expect: 'error', expectError: /new row violates row-level security policy for table "coach_updates"/ });
+
+// =========================================================== AI. one report per account for each message
+// Nothing stopped an account from reporting one message any number of times, and every report emails support
+// (20261007120000). The rule is the unique index in 20261223181000_one_report_per_message.sql.
+const REPORT_TWICE = 'duplicate key value violates unique constraint "coach_update_reports_once_each"';
+add('AI01', 'report-once', 'THE CASE: an account cannot report the same message twice',
+  { setup: reviewMessages, ...asScanParent, sql: refusedWith(reportAs(MEMBER_C, MSG_REPORTED, 'Synthetic second try.') + ';', '23505', REPORT_TWICE),
+    expect: 'ok', expectOut: 'refused' });
+add('AI02', 'report-once', 'THE CASE: so support is emailed about it once',
+  { setup: reviewMessages, ...asScanParent,
+    sql: `do $$ begin ${reportAs(MEMBER_C, MSG_REPORTED, 'Synthetic second try.')}; exception when unique_violation then null; end $$;
+      reset role; select count(*)::text from net.http_request_queue where url like '%/notify-report';`,
+    expect: 'ok', expectOut: '1' });
+add('AI03', 'report-once', 'the other parent can report it as well',
+  { setup: reviewMessages + coParentB, role: 'authenticated', claims: ADMIN_B,
+    sql: reportAs(ADMIN_B, MSG_REPORTED) + `; reset role; select count(*)::text from public.coach_update_reports where update_id = '${MSG_REPORTED}';`,
+    expect: 'ok', expectOut: '2' });
+add('AI04', 'report-once', 'and one parent can report two different messages',
+  { setup: reviewMessages, ...asScanParent,
+    sql: reportAs(MEMBER_C, MSG_FLAGGED) + `; select count(*)::text from public.coach_update_reports where reported_by = '${MEMBER_C}';`,
+    expect: 'ok', expectOut: '2' });
+add('AI05', 'report-once', 'reports whose authors have deleted their accounts do not stand in each other\'s way',
+  { setup: reviewMessages + coParentB + reportAs(ADMIN_B, MSG_REPORTED) + ';',
+    sql: `update public.coach_update_reports set reported_by = null; select count(*)::text from public.coach_update_reports where reported_by is null;`,
+    expect: 'ok', expectOut: '2' });
+// Runs the migration's own text over repeats stored before it, on a table put back to how it was.
+add('AI06', 'report-once', 'repeats stored before the rule keep their words, and the first keeps its reporter',
+  { setup: reviewMessages + `drop index if exists public.coach_update_reports_once_each;
+      insert into public.coach_update_reports(update_id, reported_by, reason, created_at) values
+        ('${MSG_REPORTED}', '${MEMBER_C}', 'Synthetic third.', now() + interval '2 hours'),
+        ('${MSG_REPORTED}', '${MEMBER_C}', 'Synthetic second.', now() + interval '1 hour'),
+        ('${MSG_REPORTED}', '${ADMIN_B}', 'Synthetic other parent.', now() + interval '3 hours');`,
+    sql: fs.readFileSync(path.join(__dirname, '..', '..', 'supabase', 'migrations', '20261223181000_one_report_per_message.sql'), 'utf8')
+      + `select string_agg(reason || (case when reported_by is null then ' (unnamed)' else '' end), ' ' order by reason) from public.coach_update_reports;`,
+    expect: 'ok', expectOut: 'Synthetic other parent. Synthetic reason. Synthetic second. (unnamed) Synthetic third. (unnamed)' });
+
+// =========================================================== AJ. a team code, before signing in
+// public.team_by_code() is deliberately open to a signed-out visitor: a parent applies a coach's code before the
+// account exists, which is the last step of setting up. These record what that opens, and that it opens nothing else.
+const aSport = `insert into public.sports(key, name) values ('soccer', 'Soccer') on conflict (key) do nothing;`;
+const openRoster = aSport + `update public.teams set join_code = 'SYN123', sport_key = 'soccer', level = 'U10', practice_days = '{1,3}', game_day = 5,
+  season_start = date '2026-09-01', season_end = date '2026-12-01', city = 'Synthetic Town' where id = '${ORG_A}';`;
+add('AJ01', 'team-code', 'a code gives a signed-out parent the schedule it fills in, and these eight columns only',
+  { setup: openRoster, role: 'anon',
+    sql: `select (select string_agg(k, ',' order by k) from jsonb_object_keys(to_jsonb(t)) as k) || ' | ' || t.name from public.team_by_code(' syn123 ') t;`,
+    expect: 'ok', expectOut: 'game_day,id,level,name,practice_days,season_end,season_start,sport_key | Synthetic Org A' });
+add('AJ02', 'team-code', 'a wrong, blank or missing code gives nothing',
+  { setup: openRoster, role: 'anon',
+    sql: `select (select count(*) from public.team_by_code('SYN124'))::text || ',' || (select count(*) from public.team_by_code(' '))::text
+      || ',' || (select count(*) from public.team_by_code('%'))::text || ',' || (select count(*) from public.team_by_code(null))::text;`,
+    expect: 'ok', expectOut: '0,0,0,0' });
+add('AJ03', 'team-code', "a closed roster's code stops working",
+  { setup: openRoster + `update public.teams set is_active = false where id = '${ORG_A}';`, role: 'anon',
+    sql: `select count(*)::text from public.team_by_code('SYN123');`, expect: 'ok', expectOut: '0' });
+add('AJ04', 'team-code', 'a signed-out visitor reads no roster, membership, athlete or measurement directly',
+  { setup: openRoster + reading, role: 'anon',
+    sql: `select (select count(*) from public.teams)::text || ',' || (select count(*) from public.team_memberships)::text
+      || ',' || (select count(*) from public.athletes)::text || ',' || (select count(*) from public.measurements)::text;`,
+    expect: 'ok', expectOut: '0,0,0,0' });
+
+// =========================================================== AK. an invitation can be revoked, and changed no other way
+// ainv_update asked whether the caller could edit the child, and the grant covered every column, so an update could take
+// the code off an invitation or bring back one the other parent had revoked. The rules are in
+// 20261223182000_invites_change_only_by_revoking.sql.
+const LIVE_INVITE = 'af000000-0000-4000-8000-000000000003';
+const liveInvite = `insert into public.athlete_invites(id, athlete_id, role, token, created_by, scope)
+  values ('${LIVE_INVITE}', '${ATH_A}', 'family_view', 'synthetic-live-invite', '${MEMBER_C}', 'athlete');`;
+const revokedInvite = liveInvite + `update public.athlete_invites set revoked_at = now() - interval '1 day' where id = '${LIVE_INVITE}';`;
+const changeInvite = change => `update public.athlete_invites set ${change} where id = '${LIVE_INVITE}'`;
+const changedInvites = change => `with u as (${changeInvite(change)} returning id) select count(*)::text from u;`;
+const INVITES_DENIED = 'permission denied for table athlete_invites';
+add('AK01', 'invite-updates', 'THE CASE: a parent cannot take the code off an invitation',
+  { setup: liveInvite, ...asScanParent, ...refusedBy(changeInvite('code_hash = null') + ';', INVITES_DENIED) });
+add('AK02', 'invite-updates', 'THE CASE: nor change anything else about it but the time it was revoked',
+  { setup: liveInvite, ...asScanParent,
+    sql: `do $$ declare col text; allowed text := ''; begin
+        for col in select column_name from information_schema.columns
+          where table_schema = 'public' and table_name = 'athlete_invites' and column_name <> 'revoked_at' order by 1 loop
+          begin
+            -- Revoking in the same statement satisfies the policy, so what refuses is the permission on the column.
+            execute format('update public.athlete_invites set %1$I = %1$I, revoked_at = now() where id = %2$L', col, '${LIVE_INVITE}');
+            allowed := allowed || ' ' || col;
+          exception when insufficient_privilege then null; end;
+        end loop;
+        perform set_config('pp.allowed', allowed, true);
+      end $$;
+      select coalesce(nullif(current_setting('pp.allowed'), ''), '(none)');`,
+    expect: 'ok', expectOut: '(none)' });
+add('AK03', 'invite-updates', 'THE CASE: an invitation the other parent revoked cannot be brought back',
+  { setup: revokedInvite + coParentB, role: 'authenticated', claims: ADMIN_B, sql: changedInvites('revoked_at = null'), expect: 'ok', expectOut: '0' });
+add('AK04', 'invite-updates', 'THE CASE: nor the time it was revoked moved',
+  { setup: revokedInvite, ...asScanParent, sql: changedInvites('revoked_at = now()'), expect: 'ok', expectOut: '0' });
+add('AK05', 'invite-updates', 'a parent can revoke a live invitation, as the Profile screen does',
+  { setup: liveInvite, ...asScanParent,
+    sql: `with u as (${changeInvite('revoked_at = now()')} and revoked_at is null returning id) select count(*)::text from u;`,
+    expect: 'ok', expectOut: '1' });
+add('AK06', 'invite-updates', 'and so can the other parent',
+  { setup: liveInvite + coParentB, role: 'authenticated', claims: ADMIN_B, sql: changedInvites('revoked_at = now()'), expect: 'ok', expectOut: '1' });
+// With no WHERE and nothing read back, the policy on reading does not come into it, and only the one on updating answers.
+add('AK07', 'invite-updates', 'a family viewer cannot, and an update that names no invitation revokes nobody else\'s',
+  { setup: liveInvite + scanFamilyViewer, role: 'authenticated', claims: ADMIN_B,
+    sql: `update public.athlete_invites set revoked_at = now(); reset role;
+      select count(*)::text from public.athlete_invites where id = '${LIVE_INVITE}' and revoked_at is null;`,
+    expect: 'ok', expectOut: '1' });
+add('AK08', 'invite-updates', 'an update that would leave the invitation live is refused',
+  { setup: liveInvite, ...asScanParent, ...refusedBy(changeInvite('revoked_at = null') + ';', INVITES_RLS) });
+add('AK09', 'invite-updates', 'the function that texts an invitation can still record how it was sent',
+  { setup: liveInvite, role: 'service_role', sql: changeInvite("sent_via = 'text'") + ' returning sent_via;', expect: 'ok', expectOut: 'text' });
+add('AK10', 'invite-updates', 'THE CASE: a signed-out visitor holds no permission to update one at all',
+  { setup: liveInvite, role: 'anon', sql: changeInvite('revoked_at = now()') + ';', expect: 'error', expectError: /permission denied for table athlete_invites/ });
+
+// =========================================================== AL. what the owner of a roster reads about an athlete
+// ath_select_org gave whoever ran a roster the child's whole public.athletes row, the parents' own heights included. The
+// roster screens now read public.roster_athletes() (20261223183000), and the policy is gone (20261223184000).
+const wholeRecord = `update public.athletes set nickname = 'SyntheticNickname', sex_at_birth = 'female', mother_height_in = 65, father_height_in = 70
+  where id = '${ATH_A}';`;
+const parentsHeights = `select coalesce(string_agg(mother_height_in || '/' || father_height_in, ','), '(none)') from public.athletes where id = '${ATH_A}';`;
+const rosterCounts = `select (select count(*) from public.roster_athletes('${ORG_A}'))::text || ',' || (select count(*) from public.roster_athletes('${ORG_B}'))::text;`;
+add('AL01', 'roster-reads', "THE CASE: whoever runs a roster cannot read the parents' own heights, or anything else in the child's record",
+  { setup: wholeRecord, role: 'authenticated', claims: ADMIN_A, sql: parentsHeights, expect: 'ok', expectOut: '(none)' });
+add('AL02', 'roster-reads', 'THE CASE: they get an id, a first name, a date of birth and a sex at birth for each athlete, and nothing more',
+  { setup: wholeRecord, role: 'authenticated', claims: ADMIN_A,
+    sql: `select (select string_agg(k, ',' order by k) from jsonb_object_keys(to_jsonb(r)) as k) || ' | ' || r.first_name || ' ' || r.birthdate || ' ' || r.sex_at_birth
+      from public.roster_athletes('${ORG_A}') r;`,
+    expect: 'ok', expectOut: 'birthdate,first_name,id,sex_at_birth | SyntheticRosterA 2012-01-01 female' });
+add('AL03', 'roster-reads', 'only for a roster they created',
+  { role: 'authenticated', claims: ADMIN_B, sql: rosterCounts, expect: 'ok', expectOut: '0,1' });
+add('AL04', 'roster-reads', 'a parent of an athlete on the roster does not get the roster',
+  { ...asScanParent, sql: rosterCounts, expect: 'ok', expectOut: '0,0' });
+add('AL05', 'roster-reads', 'an athlete who leaves is gone from it at once',
+  { setup: `delete from public.team_memberships where team_id = '${ORG_A}';`, role: 'authenticated', claims: ADMIN_A, sql: rosterCounts, expect: 'ok', expectOut: '0,0' });
+add('AL06', 'roster-reads', 'an athlete on it for two seasons is listed once',
+  { setup: `insert into public.team_memberships(team_id, athlete_id, season) values ('${ORG_A}', '${ATH_A}', '2027');`,
+    role: 'authenticated', claims: ADMIN_A, sql: rosterCounts, expect: 'ok', expectOut: '1,0' });
+add('AL07', 'roster-reads', 'a signed-out visitor cannot call it',
+  { role: 'anon', sql: rosterCounts, expect: 'error', expectError: /permission denied for function roster_athletes/ });
+add('AL08', 'roster-reads', "the roster still shows the athlete's sport and measurements",
+  { setup: aSport + `insert into public.athlete_sports(athlete_id, sport_key, is_primary) values ('${ATH_A}', 'soccer', true);` + reading,
+    role: 'authenticated', claims: ADMIN_A,
+    sql: `select (select count(*) from public.team_memberships where team_id = '${ORG_A}')::text || ',' || (select count(*) from public.athlete_sports where athlete_id = '${ATH_A}')::text
+      || ',' || (select count(*) from public.measurements where id = '${READING_ID}')::text;`,
+    expect: 'ok', expectOut: '1,1,1' });
+add('AL09', 'roster-reads', "the child's own family still reads the whole record",
+  { setup: wholeRecord, ...asScanParent, sql: parentsHeights, expect: 'ok', expectOut: '65.0/70.0' });
+
 // =========================================================== execute
 const TAG = /^(BEGIN|COMMIT|ROLLBACK|SET|RESET|CREATE|DROP|ALTER|GRANT|REVOKE|DO|INSERT [0-9]+ [0-9]+|UPDATE [0-9]+|DELETE [0-9]+|SELECT [0-9]+)$/;
 const observed = text => {

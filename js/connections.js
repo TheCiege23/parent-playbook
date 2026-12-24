@@ -62,7 +62,7 @@ function connectionsMarkup(env){
       return H`<div class="sec-title">${esc(title)}</div>
       <div class="card app-pad">${items.map(c => H`<div class="mrow"><span><b>${esc(c.name)}</b><small>${esc(c.brings)} Goes to ${esc(c.lands)}.</small></span>
         ${c.status === 'web' && c.action ? H`<button class="btn sm ghost" data-connection="${esc(c.key)}">${esc(c.action.label)}</button>`
-          : H`<b style="font-weight:600;font-size:12px;text-align:right;max-width:40%">${esc(CONNECTION_STATUS[c.status])}</b>`}</div>`).join('')}</div>`;
+          : H`<b style="font-weight:600;font-size:12px">${esc(CONNECTION_STATUS[c.status])}</b>`}</div>`).join('')}</div>`;
     }).join('')}
     ${e.hasChild ? H`<div class="sec-title">Children’s device data</div>
       <div class="card app-pad"><p style="margin:0;font-size:13.5px;line-height:1.55"><b>Off.</b> No watch, phone or gym equipment connects for a child today. If that is ever added, it stays off until a parent turns it on for that child, it never sets calorie or weight-loss targets, and it reaches no coach, camp, trainer or company unless you share it.</p></div>` : ''}`;

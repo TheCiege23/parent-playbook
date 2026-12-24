@@ -71,7 +71,7 @@ function ocValue(output) {
 
 function ocReadingTable(readings) {
   const rows = readings.flatMap(row => (row.record.outputs || []).map((output, i) => '<tr>'
-    + '<td>' + (i === 0 ? esc(localDay(new Date(row.measured_at))) : '') + '</td>'
+    + '<td>' + (i === 0 ? esc(fmtDate(localDay(new Date(row.measured_at)))) : '') + '</td>'
     + '<td>' + (i === 0 ? esc(ocProvenance(row.record)) : '') + '</td>'
     + '<td>' + esc(output.label || output.key) + '</td>'
     + '<td>' + esc(ocValue(output)) + '</td>'
@@ -86,7 +86,7 @@ function ocAthleteSection(group) {
   const latest = group.readings[0];
   return '<section class="oc-athlete"><div class="bi-section-head"><h3>' + esc(group.name) + '</h3>'
     + '<span>' + group.readings.length + (group.readings.length === 1 ? ' shared reading' : ' shared readings')
-    + ' · latest ' + esc(localDay(new Date(latest.measured_at))) + '</span></div>'
+    + ' · latest ' + esc(fmtDate(localDay(new Date(latest.measured_at)))) + '</span></div>'
     + ocReadingTable(group.readings) + '</section>';
 }
 
@@ -131,7 +131,7 @@ async function loadOrgComposition(teamId, isCurrent) {
   const ids = [...new Set(rows.map(r => r.athlete_id).filter(Boolean))];
   const athletesById = new Map();
   if (ids.length) {
-    const { data: athletes, error: athleteError } = await sb.from('athletes').select('id,first_name').in('id', ids);
+    const { data: athletes, error: athleteError } = await rosterAthletes(teamId, ids, 'id,first_name');
     if (athleteError) throw athleteError;
     for (const athlete of athletes || []) athletesById.set(athlete.id, athlete);
   }

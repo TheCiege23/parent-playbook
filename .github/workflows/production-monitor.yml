@@ -5,6 +5,11 @@
 # It needs no secrets: every request is an anonymous GET, and the private paths it probes must
 # answer 404.
 #
+# A second step asks the sign-in and data backend whether it is answering. The pages are static files and
+# go on being served while the backend is paused or down, which is how this monitor stayed green through
+# a multi-day outage in December 2026. The step reads the backend's address and public key from the
+# deployed /js/core.js, the same ones every visitor's browser uses, so it still needs no secret.
+#
 # The smoke check expects the service-worker version recorded in the repository. A run that lands
 # between a merge to main and the Railway build finishing can fail on that alone; the smoke check
 # rechecks for a few seconds, not minutes, so re-run it before treating one failure as an outage.
@@ -38,3 +43,7 @@ jobs:
           node-version: '22'
       - name: Deployment smoke against playbookbp.com
         run: node tools/deployment-smoke.cjs https://playbookbp.com/
+      # Runs even when the step above failed, so one run says which half is down.
+      - name: Sign-in and data backend answers
+        if: always()
+        run: node tools/deployment-smoke.cjs https://playbookbp.com/ --backend

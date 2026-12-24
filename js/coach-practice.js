@@ -351,6 +351,9 @@ function cpTodayLine(drill, kidsIn, ballsIn){
     const need=Math.max(1,Math.ceil(K/set.n)), g=Math.min(B,need);
     return cpSplit(K,g)+', one ball each.'+(g<need?' Bigger groups than ideal, so keep turns short.':'');
   }
+  // One child came. The three team games answered "One game, 1 against 0.", "Two teams, 1 and 0, with one ball." and,
+  // with Balls left blank, "Too few balls for this one today". The coach is the other side.
+  if(K===1 && (set.use==='game3'||set.use==='one'||set.use==='all')) return 'With one child here, you are the other team. Play one against one.';
   if(set.use==='game3'){
     if(K<6) return 'One game, '+Math.ceil(K/2)+' against '+Math.floor(K/2)+'.';
     // As many games as there are balls for, with teams of three or four so that everyone is on a court.
@@ -392,7 +395,12 @@ function cpPracticeNumber(team, today){
   const weeks=(typeof weeksSince==='function') ? weeksSince(team&&team.created_at) : 0;
   const d=today||new Date(), idx=(d.getDay()+6)%7;
   const passed=days.filter(x=>x<=idx).length;
-  return weeks*per + Math.max(0,passed-1);
+  // The roster's first week was counted whole, so one made on a Thursday with practice on Monday and Wednesday opened
+  // on "Practice 2" before it had held any. The practice days of that week that came before the roster did are taken
+  // off, and its first practice is Practice 1. A bare YYYY-MM-DD is taken as that local day, the way weeksSince takes it.
+  const made=team&&team.created_at ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(team.created_at) ? team.created_at+'T12:00' : team.created_at) : null;
+  const missed=made&&!isNaN(made.getTime()) ? days.filter(x=>x<(made.getDay()+6)%7).length : 0;
+  return Math.max(0, weeks*per + Math.max(0,passed-1) - missed);
 }
 
 // A session, block by block. Deterministic: the same practice number always gives the same plan, so two
@@ -466,13 +474,19 @@ function cpEquipmentHTML(sportKey){
 }
 const CP_LIBRARY_NOTE='Drills and coaching notes are general guidance from the Parent Playbook library, not attributed to an outside source. They are not medical advice. Stop any activity that causes pain.';
 
+// The line under the two boxes. One child is "1 kid": it read "how to split 1 kids".
+function cpTodayNote(kids, balls){
+  return kids ? 'Each drill below says how to split '+kids+(kids===1?' kid':' kids')+(balls!=null?' with '+balls+(balls===1?' ball':' balls'):'')+'.'
+    : 'Enter who came and how many balls you have, and each drill says how to split the group.';
+}
+
 function cpMount(){ const host=document.createElement('div'); host.className='app-pad org-page cp-page'; host.style.paddingTop='22px'; root.replaceChildren(host); return host; }
 
 async function openTeamPractice(teamId){
   if(typeof logUsageEvent==='function') logUsageEvent('team_practice_viewed');
   const actorId=state.user&&state.user.id, host=cpMount();
   const isCurrent=()=>(state.user&&state.user.id)===actorId&&root.contains(host);
-  host.innerHTML='<p role="status">Loading practice…</p>';
+  host.innerHTML='<div class="center-screen" role="status" style="min-height:70dvh"><div class="spinner" aria-hidden="true"></div><div>Loading practice…</div></div>';
   let team;
   try{
     const { data, error }=await sb.from('teams').select('id,name,sport_key,level,practice_days,created_by,created_at').eq('id',teamId).maybeSingle();
@@ -480,8 +494,9 @@ async function openTeamPractice(teamId){
     team=data;
   }catch(err){
     console.error(err);
-    if(isCurrent()) host.innerHTML='<p role="alert">Could not load this roster. Check your connection and try again.</p><button class="btn ghost" id="cpRetry">Try again</button>';
+    if(isCurrent()) host.innerHTML='<p role="alert">Could not load this roster. Check your connection and try again.</p><button class="btn ghost" id="cpRetry">Try again</button><button class="btn ghost" id="cpBack" data-back="3" style="margin-top:8px">Back to roster</button>';
     const retry=host.querySelector('#cpRetry'); if(retry) retry.onclick=()=>openTeamPractice(teamId);
+    const back=host.querySelector('#cpBack'); if(back) back.onclick=()=>{ if(isCurrent()) openOrgRoster(teamId); };
     return;
   }
   if(!isCurrent()) return;
@@ -501,11 +516,13 @@ async function openTeamPractice(teamId){
         <label for="cpKids">Kids here today</label><input id="cpKids" type="number" inputmode="numeric" min="0" max="60" value="${kids==null?'':kids}" placeholder="e.g. 14"/>
         <label for="cpBalls">Balls</label><input id="cpBalls" type="number" inputmode="numeric" min="0" max="60" value="${balls==null?'':balls}" placeholder="enough"/>
       </div>
-      <p class="cp-fine" style="margin-top:0">${kids?'Each drill below says how to split '+kids+' kids'+(balls!=null?' with '+balls+(balls===1?' ball':' balls'):'')+'.':'Enter who came and how many balls you have, and each drill says how to split the group.'}</p>`;
+      <p class="cp-fine" id="cpTodayNote" style="margin-top:0">${cpTodayNote(kids,balls)}</p>`;
     const days=(Array.isArray(team.practice_days)?team.practice_days:[]).map(i=>DAY_LABELS[i]).filter(Boolean).join(', ');
     const tabBtn=(k,l)=>`<button type="button" class="chip ${tab===k?'on':''}" aria-pressed="${tab===k}" data-cp-tab="${k}">${l}</button>`;
-    let body='';
+    // lines(counts) is the part of this tab that depends on the two numbers; it sits in #cpLines so it can be rewritten alone.
+    let body='', lines=null;
     if(tab==='plan'){
+      lines=counts=>cpPlanHTML(plan,counts);
       const focusBtn=(k,l)=>`<button type="button" class="chip ${focus===k?'on':''}" aria-pressed="${focus===k}" data-cp-focus="${k||''}">${l}</button>`;
       body=H`${todayHTML}<div class="cp-controls">
           <div class="cp-row" role="group" aria-label="Practice length">
@@ -518,22 +535,23 @@ async function openTeamPractice(teamId){
           <b>Practice ${number+1}${number===first?' · this one':''}</b>
           <button type="button" class="pill" id="cpNext">Next ›</button></div>
         ${plan.hasSkills?'':H`<p class="cp-fine">Skill stations for ${esc(sport||'this sport')} are not written yet, so this plan uses movement games that suit any sport.</p>`}
-        <div class="cp-plan">${cpPlanHTML(plan,today)}</div>
+        <div class="cp-plan" id="cpLines">${lines(today)}</div>
         <p class="cp-fine">${plan.total} minutes in all. Times are a guide: move on when attention drops, and finish with the game whatever happens.</p>`;
     }else if(tab==='drills'){
       const cats=CP_CATS.filter(c=>cpDrillsFor(sportKey,c.key).length);
       const list=cats.filter(c=>libCat==='all'||c.key===libCat);
+      lines=counts=>list.map(c=>H`<div class="sec-title">${c.label}</div>${cpDrillsFor(sportKey,c.key).map(d=>cpDrillHTML(d,false,counts)).join('')}`).join('');
       body=H`${todayHTML}<div class="cp-row" role="group" aria-label="Skill">
           <button type="button" class="chip ${libCat==='all'?'on':''}" aria-pressed="${libCat==='all'}" data-cp-cat="all">All</button>
           ${cats.map(c=>`<button type="button" class="chip ${libCat===c.key?'on':''}" aria-pressed="${libCat===c.key}" data-cp-cat="${c.key}">${c.label}</button>`).join('')}
         </div>
-        ${list.map(c=>H`<div class="sec-title">${c.label}</div>${cpDrillsFor(sportKey,c.key).map(d=>cpDrillHTML(d,false,today)).join('')}`).join('')}`;
+        <div id="cpLines">${lines(today)}</div>`;
     }else{
       body=H`${cpEquipmentHTML(sportKey)}
         ${CP_NOTES.map(nt=>H`<div class="card app-pad cp-card"><b>${esc(nt.title)}</b><p>${esc(nt.body)}</p></div>`).join('')}`;
     }
     host.innerHTML=H`<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
-        <button class="pill" id="cpBack">‹ Roster</button><button class="pill" id="cpDone">Done</button></div>
+        <button class="pill" id="cpBack" data-back="3">‹ Roster</button><button class="pill" id="cpDone">Done</button></div>
       <h1 style="font-size:22px;margin:0 0 2px">Run a practice</h1>
       <p style="color:var(--muted);font-size:13px;margin:0 0 14px">${esc(team.name)}${sport?' · '+esc(sport):''}${days?' · practices '+esc(days):''} · ${CP_AGE_NOTE}</p>
       <div class="cp-row cp-tabs" role="group" aria-label="Section">${tabBtn('plan','Practice plan')}${tabBtn('drills','Drills')}${tabBtn('notes','Coaching notes')}</div>
@@ -545,10 +563,26 @@ async function openTeamPractice(teamId){
     host.querySelectorAll('[data-cp-min]').forEach(b=>b.onclick=()=>{ minutes=Number(b.dataset.cpMin); draw(); });
     host.querySelectorAll('[data-cp-focus]').forEach(b=>b.onclick=()=>{ focus=b.dataset.cpFocus||null; draw(); });
     host.querySelectorAll('[data-cp-cat]').forEach(b=>b.onclick=()=>{ libCat=b.dataset.cpCat; draw(); });
-    // 'change', not 'input': redrawing on every keystroke would take the cursor out of the field.
+    // The two numbers were taken on 'change' with a full redraw. 'change' fires as the next tap begins, so typing 14
+    // and then tapping Balls, a chip or a drill rebuilt the whole screen under the finger: the field that was tapped
+    // lost its focus and the tap was lost with it. Now only the note and the lines that depend on the numbers are
+    // rewritten, as the numbers are typed, and nothing is rebuilt when the tap comes. The fields are never replaced,
+    // so the cursor stays where it is.
     const kIn=host.querySelector('#cpKids'), bIn=host.querySelector('#cpBalls');
-    if(kIn) kIn.onchange=()=>{ kids=cpCount(kIn.value,60); cpRemember(team.id,kids,balls); draw(); };
-    if(bIn) bIn.onchange=()=>{ balls=cpCount(bIn.value,60); cpRemember(team.id,kids,balls); draw(); };
+    if(kIn&&bIn){
+      const retally=()=>{
+        const k=cpCount(kIn.value,60), b=cpCount(bIn.value,60);
+        if(k===kids&&b===balls) return;
+        kids=k; balls=b; cpRemember(team.id,kids,balls);
+        const note=host.querySelector('#cpTodayNote'), box=host.querySelector('#cpLines');
+        if(note) note.textContent=cpTodayNote(kids,balls);
+        if(box) box.innerHTML=lines({ kids, balls });
+      };
+      kIn.oninput=bIn.oninput=retally;
+      // Leaving a field shows the number that was understood: 75 is taken as 60, and 14.9 as 14.
+      kIn.onchange=()=>{ retally(); kIn.value=kids==null?'':kids; };
+      bIn.onchange=()=>{ retally(); bIn.value=balls==null?'':balls; };
+    }
     const prev=host.querySelector('#cpPrev'), next=host.querySelector('#cpNext');
     if(prev) prev.onclick=()=>{ if(number>0){ number--; draw(); } };
     if(next) next.onclick=()=>{ number++; draw(); };

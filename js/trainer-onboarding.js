@@ -37,7 +37,7 @@ const TR_ATTEST = [
 async function startTrainerOnboarding(){
   if(marketplaceOff()) return;
   document.body.classList.remove('auth'); setAppBg();
-  root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading" style="border-top-color:var(--green);border-color:var(--line)"></div><div>Opening…</div></div>`;
+  root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading"></div><div>Opening…</div></div>`;
   try{ await loadRef(); }catch(err){ console.error(err); return bootError(); }
   let prof=null;
   try{ const { data }=await sb.from('trainer_profiles').select('*').eq('id',state.user.id).maybeSingle(); prof=data; }
@@ -413,7 +413,7 @@ async function trainerStatusScreen(prof){
   if(marketplaceOff()) return;
   document.body.classList.remove('auth'); setAppBg();
   if(!prof || !prof.status){
-    root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading" style="border-top-color:var(--green);border-color:var(--line)"></div><div>Loading…</div></div>`;
+    root.innerHTML = H`<div class="center-screen"><div class="spinner" role="status" aria-label="Loading"></div><div>Loading…</div></div>`;
     try{ const { data }=await sb.from('trainer_profiles').select('*').eq('id',state.user.id).maybeSingle(); prof=data; }
     catch(err){ console.error(err); return bootError(); }
   }

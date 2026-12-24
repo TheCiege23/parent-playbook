@@ -168,6 +168,7 @@ ${list.map(d => `      <li>${esc(d.title)}</li>`).join('\n')}
     <a class="signin" href="/coaches">For coaches →</a>
   </header>
 
+  <main>
   <div class="hero">
     <div class="eyebrow">Youth basketball · ages 5 to 8</div>
     <h1>A 45-minute basketball practice plan for a first-time coach</h1>
@@ -205,6 +206,8 @@ ${notes}
   </div>
 
   <p class="fine" style="margin-top:26px">${esc(lib.libraryNote)}</p>
+
+  </main>
 
   <footer>
     <div><a href="/">Parent Playbook</a> · <a href="/coaches">Coaches</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></div>

@@ -274,38 +274,34 @@ test('checking push status returns with no worker instead of awaiting an unresol
 });
 
 test('every sign-out path releases this device first', () => {
-  // The release is only worth anything if it is on every exit. Six places call signOut().
-  const sites = [
-    ['js/shell.js', '#logout'],
-    ['js/account.js', '#acctLogout'],
-    ['js/auth.js', '#naOut and Your training, both through logOutOfApp()'],
-    ['js/init.js', '#owOut'],
-    ['js/onboarding.js', '#obLogout'],
-    ['js/sheets.js', 'account deletion'],
-  ];
-  for (const [file, where] of sites) {
-    const text = fs.readFileSync(path.join(base, file), 'utf8');
-    const signOut = text.indexOf('sb.auth.signOut()');
+  // The release is only worth anything if it is on every exit. Until December 2026 five places each ended the sign-in
+  // themselves. There is one way out now, logOutOfApp() (js/auth.js), and account deletion, which signs out nobody.
+  const source = file => fs.readFileSync(path.join(base, file), 'utf8').replace(/\r\n/g, '\n');
+  for (const [file, exit] of [
+    ['js/account.js', '$("#acctLogout").onclick=logOutOfApp;'],
+    ['js/init.js', 'const o=$("#owOut"); if(o) o.onclick=logOutOfApp;'],
+    ['js/offline.js', 'const o=$("#owOut"); if(o) o.onclick=logOutOfApp;'],
+    ['js/onboarding.js', 'const lo=$("#obLogout"); if(lo) lo.onclick=logOutOfApp;'],
+    ['js/shell.js', 'const out=$("#ppLogOut"); if(out) out.onclick=()=>logOutOfApp();'],
+  ]) assert.ok(source(file).includes(exit), file + ' should leave through logOutOfApp()');
+
+  for (const [file, where] of [['js/auth.js', 'logOutOfApp()'], ['js/sheets.js', 'account deletion']]) {
+    const text = source(file), signOut = text.indexOf('ppSignOut()'), release = text.indexOf('releasePushOnThisDevice()');
     assert.ok(signOut > 0, file + ' should still sign out at ' + where);
-    const release = text.indexOf('releasePushOnThisDevice()');
     assert.ok(release > 0, file + ' (' + where + ') must release this device on the way out');
     assert.ok(release < signOut,
-      file + ' (' + where + ') must release BEFORE signOut, while the token still authorizes the delete');
+      file + ' (' + where + ') must release BEFORE signing out, while the token still authorizes the delete');
   }
 });
 
-test('nothing else calls signOut without releasing', () => {
-  // A seventh sign-out added later would reopen this silently. Count them.
+test('nothing else ends a sign-in without releasing', () => {
+  // Another way out added later would reopen this silently. Count them.
   const dir = path.join(base, 'js');
-  const found = [];
-  for (const file of fs.readdirSync(dir).filter(f => f.endsWith('.js'))) {
-    const text = fs.readFileSync(path.join(dir, file), 'utf8');
-    const n = (text.match(/sb\.auth\.signOut\(\)/g) || []).length;
-    if (n) found.push([file, n]);
-  }
-  const total = found.reduce((a, [, n]) => a + n, 0);
-  assert.equal(total, 6,
-    'the sign-out paths changed (' + JSON.stringify(found) + '); each one needs releasePushOnThisDevice() before it');
+  const count = pattern => fs.readdirSync(dir).filter(f => f.endsWith('.js')).sort()
+    .map(f => [f, (fs.readFileSync(path.join(dir, f), 'utf8').match(pattern) || []).length]).filter(([, n]) => n);
+  assert.deepEqual(count(/sb\.auth\.signOut\(/g), [['core.js', 1]], 'only ppSignOut() ends a sign-in');
+  assert.deepEqual(count(/await ppSignOut\(\)/g), [['auth.js', 1], ['sheets.js', 1]],
+    'the sign-out paths changed; each one needs releasePushOnThisDevice() before it');
 });
 
 test('the migration grants the function to authenticated and nobody else', () => {

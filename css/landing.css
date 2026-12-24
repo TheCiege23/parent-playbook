@@ -32,6 +32,13 @@ body.in-app #landing{display:none}
    and leave the buttons with inherited text. Decoration only. */
 #landing a{text-decoration:none}
 #landing a:focus-visible,#landing button:focus-visible{outline:3px solid var(--pp-amber);outline-offset:4px}
+/* Amber is the ring on the dark sections. On the bone ones it is 1.9:1 and cannot be found, so those draw
+   it in pine. The FAQ rows clip what is outside them, so their ring is drawn inside. */
+.lp-how a:focus-visible,.lp-how button:focus-visible,.lp-install a:focus-visible,.lp-install button:focus-visible,
+.lp-invite a:focus-visible,.lp-invite button:focus-visible,.lp-faq a:focus-visible,.lp-faq button:focus-visible,
+.lp-screens a:focus-visible,.lp-screens button:focus-visible{outline-color:var(--pp-pine-900)}
+#landing .lp-q>button:focus-visible{outline-offset:-4px}
+#landing [tabindex="-1"]:focus{outline:none}
 #landing [hidden]{display:none!important}
 #landing .in{max-width:1180px;margin:0 auto;padding:0 24px}
 #landing section{scroll-margin-top:84px}
@@ -49,8 +56,16 @@ body.in-app #landing{display:none}
 .lp-nav{display:flex;gap:28px}
 .lp-nav a{font-size:14.5px;font-weight:500;color:rgba(246,242,233,.72);transition:color .15s}
 .lp-nav a:hover{color:#fff}
+/* The menu button and the copy of "Sign in" inside the menu belong to small screens; see the 900px and 340px rules. */
+.lp-menu{display:none;flex:none;width:44px;height:44px;margin-left:-10px;padding:0;border:0;border-radius:11px;
+  background:transparent;color:var(--pp-bone);align-items:center;justify-content:center;cursor:pointer;
+  -webkit-tap-highlight-color:transparent}
+.lp-menu:hover{background:rgba(255,255,255,.08)}
+.lp-menu .x,.lp-head.open .lp-menu .bars{display:none}
+.lp-head.open .lp-menu .x{display:block}
+.lp-nav .lp-nav-signin{display:none}
 .lp-signin{font-family:'Archivo';font-size:14.5px;font-weight:700;color:rgba(246,242,233,.85);
-  transition:color .15s}
+  transition:color .15s;display:inline-flex;align-items:center;min-height:44px;padding:0 4px}
 .lp-signin:hover{color:#fff}
 .lp-cta{display:inline-flex;align-items:center;min-height:44px;background:var(--pp-green);color:var(--pp-ink-deep);
   font-family:'Archivo';font-weight:700;font-size:14.5px;line-height:1;padding:0 20px;border-radius:11px;transition:background .15s}
@@ -84,7 +99,7 @@ body.in-app #landing{display:none}
 .lp-stats>div:first-child,.lp-stats>a:first-child{padding-left:0;border-left:none}
 .lp-stats b{display:block;font-family:'Archivo';font-weight:800;font-size:24px;color:var(--pp-bone)}
 .lp-stats b{white-space:nowrap}
-.lp-stats span{font-size:13px;color:rgba(246,242,233,.55)}
+.lp-stats span{font-size:13px;color:rgba(246,242,233,.68)}
 .lp-stats>a{color:inherit;text-decoration:none;transition:.15s}
 .lp-stats>a:hover span{color:var(--pp-amber)}
 
@@ -124,11 +139,15 @@ body.in-app #landing{display:none}
 .mk-t{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;padding:4px 8px;border-radius:7px;white-space:nowrap}
 .mk-t.train{background:#E3EDE8;color:var(--pp-pine-700)} .mk-t.game{background:#F6E1D8;color:#9a4a12}
 .mk-t.rest{background:#EFE8DA;color:#8a5410} .mk-t.journal{background:#EDEBE4;color:#6d6a60}
+/* Same blue the app's own Practice tag uses, so the picture of the week matches the week. */
+.mk-t.team{background:#DEEAF4;color:#2A5F97}
 
 /* ---------- sport ticker ---------- */
 .lp-tick{background:var(--pp-amber);border-top:3px solid var(--pp-pine-900);border-bottom:3px solid var(--pp-pine-900);
   padding:13px 0;overflow:hidden}
 .lp-tick .run{display:flex;width:max-content;animation:ppSlide 32s linear infinite}
+/* Something that moves on its own for more than five seconds needs a way to stop it. */
+.lp-tick:hover .run,.lp-tick:focus-within .run{animation-play-state:paused}
 .lp-tick ul{display:flex;gap:26px;list-style:none;margin:0;padding:0 13px}
 .lp-tick li{font-family:'Archivo';font-weight:800;font-size:15px;text-transform:uppercase;letter-spacing:.06em;
   color:var(--pp-pine-900);white-space:nowrap}
@@ -151,7 +170,8 @@ body.in-app #landing{display:none}
   padding:30px 26px 28px;overflow:hidden}
 .lp-card .num{position:absolute;right:16px;top:2px;font-family:'Archivo';font-weight:900;font-size:96px;
   color:var(--pp-bone-2);line-height:1;pointer-events:none}
-.lp-card .blk{width:46px;height:46px;border-radius:14px;position:relative}
+.lp-card .blk{width:46px;height:46px;border-radius:14px;position:relative;display:grid;place-items:center;color:#fff}
+.lp-card .blk svg{width:23px;height:23px;display:block}
 .lp-card h3{font-size:22px;font-weight:800;line-height:1.2;margin:20px 0 9px;position:relative}
 .lp-card p{font-size:15.5px;line-height:1.6;color:var(--pp-body);margin:0;position:relative}
 
@@ -164,7 +184,7 @@ body.in-app #landing{display:none}
 .lp-week h2{margin:14px 0 16px}
 .lp-week .sub{font-size:18px;line-height:1.55;color:rgba(246,242,233,.7);max-width:600px;margin:0 0 44px}
 .lp-swipe{display:none;font-family:'JetBrains Mono',ui-monospace,monospace;font-size:10.5px;letter-spacing:.14em;
-  text-transform:uppercase;color:rgba(246,242,233,.4);margin:0 0 12px 20px}
+  text-transform:uppercase;color:rgba(246,242,233,.66);margin:0 0 12px 20px}
 .lp-grid7{display:grid;grid-template-columns:repeat(7,1fr);gap:12px}
 .lp-d{display:flex;flex-direction:column;min-height:210px;border-radius:18px;padding:18px 15px;
   background:rgba(246,242,233,.06);border:1px solid rgba(246,242,233,.14)}
@@ -290,7 +310,9 @@ body.in-app #landing{display:none}
 
 /* ---------- footer ---------- */
 .lp-foot{background:var(--pp-pine-900);color:var(--pp-bone);padding:66px 0 44px}
-.lp-foot .top{display:grid;grid-template-columns:1.4fr 1fr 1fr 1fr;gap:40px}
+/* The app's header is also called .top, and its rule reached this footer: the four columns were centred on
+   each other instead of starting level, and sat 18px to the right of everything else on the page. */
+.lp-foot .top{display:grid;grid-template-columns:1.4fr 1fr 1fr 1fr;gap:40px;align-items:start;justify-content:normal;padding:0}
 .lp-foot .brand{display:flex;align-items:center;gap:11px;margin-bottom:14px}
 .lp-foot .brand b{font-family:'Archivo';font-weight:800;font-size:17px}
 .lp-foot .top p{font-size:14.5px;line-height:1.6;color:rgba(246,242,233,.6);max-width:340px;margin:0}
@@ -326,7 +348,18 @@ body.in-app #landing{display:none}
   .lp-stats>div,.lp-stats>a{padding-left:0;border-left:none}
 }
 @media (max-width:900px){
-  .lp-nav{display:none}
+  /* The six section links used to be hidden here with nothing in their place, so on a phone or a tablet the only
+     way to "For coaches" or the FAQ was to scroll for them. The menu button opens the same links as a panel under
+     the header. */
+  .lp-head .in{gap:14px}
+  .lp-menu{display:inline-flex}
+  .lp-nav{display:none;position:absolute;top:100%;left:0;right:0;flex-direction:column;gap:0;
+    padding:4px 24px 12px;background:#0B1F1A;border-bottom:1px solid rgba(255,255,255,.12);
+    box-shadow:0 22px 34px -20px rgba(0,0,0,.7);max-height:calc(100vh - 66px);overflow-y:auto}
+  .lp-head.open .lp-nav{display:flex}
+  .lp-nav a{display:flex;align-items:center;min-height:50px;font-size:16px;font-weight:600;color:var(--pp-bone);
+    border-bottom:1px solid rgba(255,255,255,.08)}
+  .lp-nav a:last-child,.lp-nav a:nth-last-child(2){border-bottom:0}
   .lp-hero .in{grid-template-columns:1fr;gap:0}
   .lp-scanshow .in{grid-template-columns:1fr;gap:0}
   .lp-phone{margin:44px auto 0}
@@ -351,7 +384,7 @@ body.in-app #landing{display:none}
   .lp-head .in{padding:0 20px;gap:12px;height:56px}
   .lp-mark{width:32px;height:32px;border-radius:9px;font-size:15px}
   .lp-word{font-size:15px}
-  .lp-nav{display:none}
+  .lp-nav{padding:2px 20px 10px;max-height:calc(100vh - 56px)}
   .lp-signin{font-size:13.5px}
   .lp-cta{font-size:13.5px;padding:0 15px}
   .lp-hero{margin-top:57px;padding:44px 0 40px;
@@ -390,6 +423,7 @@ body.in-app #landing{display:none}
   .lp-card{border-radius:18px;padding:18px;display:grid;grid-template-columns:38px 1fr;column-gap:14px;align-items:start}
   .lp-card .num{display:none}
   .lp-card .blk{width:38px;height:38px;border-radius:12px;grid-row:1 / span 2}
+  .lp-card .blk svg{width:20px;height:20px}
   .lp-card h3{font-size:18px;margin:0 0 4px}
   .lp-card p{font-size:14.5px;line-height:1.5;grid-column:2}
   .lp-panel .dark{display:none}
@@ -424,4 +458,29 @@ body.in-app #landing{display:none}
   .lp-head .in{gap:8px;padding:0 12px}
   .lp-head .lp-mark{display:none}
   .lp-head .lp-cta{padding:0 12px}
+  .lp-menu{margin-left:-8px}
+  .lp-nav{padding:2px 12px 10px}
+}
+/* On the narrowest phones the name, "Sign in", "Start free" and the menu button do not fit on one line, so "Sign in"
+   moves into the menu, as its last line. */
+@media (max-width:340px){
+  .lp-head .lp-signin{display:none}
+  .lp-nav .lp-nav-signin{display:flex;font-weight:800}
+  .lp-nav a:nth-last-child(2){border-bottom:1px solid rgba(255,255,255,.08)}
+}
+
+/* The phone in the hero is 268px wide on a phone, which left its rows a 216px line: every name, time and tag
+   broke in two. The picture of the app is sized to fit its own frame. */
+.mk-chip{white-space:nowrap}
+@media (max-width:600px){
+  .lp-phone .scr{padding:12px 11px;gap:10px}
+  .mk-ath{gap:9px}
+  .mk-av{width:38px;height:38px;border-radius:11px;font-size:14px}
+  .mk-ath b{font-size:14.5px}
+  .mk-ath span{font-size:11px;white-space:nowrap}
+  .mk-focus h4{font-size:19px}
+  .mk-day{gap:9px;padding:11px 10px}
+  .mk-day .bd b{font-size:13px}
+  .mk-day .bd span{font-size:11px;white-space:nowrap}
+  .mk-t{font-size:9px;padding:4px 6px}
 }

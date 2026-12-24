@@ -27,6 +27,10 @@ async function fillWeekRail(a, goals, days, todayIdx){
   if(!rail) return;
   const set = (id, html) => { const el = $('#' + id); if(el) el.innerHTML = html; };
 
+  // supabase-js hands back {error}; it does not throw. Unchecked, neither "Could not load that." below was ever shown:
+  // a goal with readings had "none recorded yet", and a child whom other people can see had "Only you".
+  const read = async query => { const { data, error } = await query; if(error) throw error; return data; };
+
   // ---- 1. the active goal, and the one number that evidences it ----
   const lead = (goals || []).filter(g => g.status === 'active')[0] || null;
   if(!lead){
@@ -41,9 +45,9 @@ async function fillWeekRail(a, goals, days, todayIdx){
         : "Not a number — you'll see this one on the field before you see it here."}</div>`);
     if(key){
       try{
-        const { data } = await sb.from('measurements').select('value,unit,measured_on')
+        const data = await read(sb.from('measurements').select('value,unit,measured_on')
           .eq('athlete_id', a.id).eq('metric_key', key)
-          .order('measured_on', { ascending: false }).limit(5);
+          .order('measured_on', { ascending: false }).order('created_at', { ascending: false }).limit(5));
         const mm = (typeof metricMeta === 'function') ? (metricMeta(key) || {}) : {};
         const label = (typeof metricName === 'function') ? metricName(key) : key;
         if(data && data.length){
@@ -70,7 +74,10 @@ async function fillWeekRail(a, goals, days, todayIdx){
   if(gi < 0){
     set('railGame', 'Nothing on the calendar this week.');
   } else {
-    const iso = dateForDayIndex(gi);
+    // The search above wraps past Sunday, so on a Sunday it finds Saturday's game. That index was then dated inside
+    // THIS week, which put yesterday's date under "Next game" and made "Add to calendar" create an event in the past.
+    // A day the wrap reached, one earlier in the week than today, is that weekday next week.
+    const iso = dateForDayIndex(gi < todayIdx ? gi + 7 : gi);
     const when = new Date(iso + 'T00:00:00');
     const label = when.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
     set('railGame', H`<h4>${esc(label)}</h4>
@@ -82,14 +89,14 @@ async function fillWeekRail(a, goals, days, todayIdx){
 
   // ---- 3. who can see this athlete ----
   try{
-    const [{ data: acc }, { data: ath }] = await Promise.all([
-      sb.from('athlete_access').select('guardian_id,role').eq('athlete_id', a.id).is('revoked_at', null),
-      sb.from('athletes').select('family_id').eq('id', a.id).maybeSingle(),
+    const [acc, ath] = await Promise.all([
+      read(sb.from('athlete_access').select('guardian_id,role').eq('athlete_id', a.id).is('revoked_at', null)),
+      read(sb.from('athletes').select('family_id').eq('id', a.id).maybeSingle()),
     ]);
     let people = [];
     if(ath && ath.family_id){
-      const { data: mem } = await sb.from('family_members')
-        .select('guardian_id,role').eq('family_id', ath.family_id);
+      const mem = await read(sb.from('family_members')
+        .select('guardian_id,role').eq('family_id', ath.family_id));
       people = (mem || []).map(m => ({ id: m.guardian_id, role: m.role }));
     }
     // The household is the stronger claim, so it wins on a duplicate — the same rule
@@ -107,6 +114,9 @@ async function fillWeekRail(a, goals, days, todayIdx){
     }
     const LABEL = { owner: 'Owner · full control', co_parent: 'Co-parent · can edit',
                     family_view: 'Family view · can look' };
+    // A role with no line above, a connected coach, used to be printed the way the database stores it ("coach").
+    // accessRoleLabel() in js/screen-profile.js has the words people read for a role.
+    const roleWords = r => LABEL[r] || (typeof accessRoleLabel === 'function' ? accessRoleLabel(r) : r);
 
     set('railWho', people.length
       ? people.map(p => {
@@ -116,14 +126,16 @@ async function fillWeekRail(a, goals, days, todayIdx){
             <div class="av" style="background:${you ? 'var(--pine-900)' : '#E3EDE8'};
               color:${you ? 'var(--paper)' : 'var(--green-d)'}">${esc((nm[0] || '?').toUpperCase())}</div>
             <div style="min-width:0"><b>${esc(nm)}${you ? ' (you)' : ''}</b>
-              <span>${esc(LABEL[p.role] || p.role)}</span></div></div>`;
+              <span>${esc(roleWords(p.role))}</span></div></div>`;
         }).join('')
         + (state.canEdit
           ? H`<button class="btn sm ghost" id="railInvite" style="margin-top:10px">＋ Invite someone</button>`
           : '')
       : H`Only you.${state.canEdit ? ' Invite a co-parent or a grandparent from Profile.' : ''}`);
     const inv = $("#railInvite");
-    if(inv) inv.onclick = () => renderApp('profile');
+    // This used to open Profile at the top of the page, a long scroll above the section the button is about. The flag
+    // asks screenProfile() to bring "Who can see" into view and put the keyboard focus on it.
+    if(inv) inv.onclick = () => { state.profileFocus = 'invite'; renderApp('profile'); };
   }catch(e){
     console.error(e);
     set('railWho', 'Could not load that.');
@@ -136,6 +148,10 @@ async function fillWeekRail(a, goals, days, todayIdx){
 // would put a wrong alarm on someone's phone.
 function downloadGameIcs(a, day, isoDate){
   const stamp = isoDate.replace(/-/g, '');
+  // An all-day event ends on the day AFTER it: DTEND is the first day the event is no longer on. It used to equal
+  // DTSTART, which is an event with no length. Some calendars refuse to import that and others show nothing.
+  const dayAfter = new Date(isoDate + 'T00:00:00'); dayAfter.setDate(dayAfter.getDate() + 1);
+  const endStamp = localDay(dayAfter).replace(/-/g, '');
   const esc2 = s => String(s || '').replace(/([,;\\])/g, '\\$1');
   const title = (a.first_name ? a.first_name + ' — ' : '') + (day.title || 'Game day');
   const ics = [
@@ -143,7 +159,7 @@ function downloadGameIcs(a, day, isoDate){
     'UID:pp-' + a.id + '-' + stamp + '@playbookbp.com',
     'DTSTAMP:' + new Date().toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z',
     'DTSTART;VALUE=DATE:' + stamp,
-    'DTEND;VALUE=DATE:' + stamp,
+    'DTEND;VALUE=DATE:' + endStamp,
     'SUMMARY:' + esc2(title),
     'END:VEVENT', 'END:VCALENDAR',
   ].join('\r\n');

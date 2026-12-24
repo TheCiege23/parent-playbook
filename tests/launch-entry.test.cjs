@@ -30,7 +30,7 @@ test('returning roster owners reach Account from a plain login link',async()=>{
 
 test('starting a child profile clears coach routing while preserving other query parameters',async()=>{
   const ctx=context('#account','?login=1&account=1&team=BEARS26');ctx.URLSearchParams=URLSearchParams;
-  let url;ctx.history.replaceState=(a,b,value)=>url=value;
+  let url;ctx.history.pushState=(a,b,value)=>url=value;
   ctx.myFamilyId=async()=>null;ctx.renderOnboarding=()=>ctx.calls.push('onboarding');
   await ctx.startChildSetup();assert.equal(url,'/?team=BEARS26');assert.deepEqual(ctx.calls,['onboarding']);
 });

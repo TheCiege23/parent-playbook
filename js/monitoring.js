@@ -97,6 +97,8 @@
         'Failed to fetch',
         'NetworkError when attempting to fetch resource',
         'Load failed',
+        'Check your signal and try again.',                  // what ppFetch (js/core.js) calls the three above
+        'We can\'t reach Parent Playbook. Check your connection',
         'AbortError',
       ],
       denyUrls: [/extensions\//i, /^chrome:\/\//i, /^moz-extension:\/\//i],
@@ -116,6 +118,19 @@
             try{ const u = new URL(url, location.origin); crumb.data.url = u.origin + u.pathname; }
             catch(e){ crumb.data.url = '[url]'; }
           }
+        }
+        // A page-to-page breadcrumb records both addresses in full. An invite link carries its token in the
+        // query string and a sign-in return carries tokens in the fragment, so keep the path and a plain
+        // section name (#journey) and nothing else.
+        if(crumb.category === 'navigation' && crumb.data){
+          ['from','to'].forEach(k => {
+            const v = crumb.data[k];
+            if(typeof v !== 'string') return;
+            try{
+              const u = new URL(v, location.origin);
+              crumb.data[k] = u.pathname + (/^#[a-z][a-z-]{0,23}$/.test(u.hash) ? u.hash : '');
+            }catch(e){ crumb.data[k] = '[url]'; }
+          });
         }
         crumb.message = scrub(crumb.message);
         return crumb;
@@ -149,12 +164,21 @@
   };
 })();
 
+// supabase-js hands back a plain object for a database error, and as text that is "[object Object]": every failed save
+// reported from here arrived saying that and nothing else. Its code and message say what failed. The message can quote
+// what was typed ('invalid input syntax for type date: "2015-13-01"'), so a quoted value is left out.
+function reportWords(err){
+  if(!err || typeof err!=='object') return String(err);
+  const said=String(err.message||'').replace(/: ".*$/s,'').replace(/\bvalue "[^"]*"/g,'value');
+  return [err.code, said].filter(Boolean).join(' ') || 'An error with no message';
+}
+
 // Report a handled error without surfacing anything to the parent. Use this where
 // the app already shows its own friendly message but we still want to know.
 function reportError(err, where){
   try{
     if(typeof Sentry === 'undefined' || !Sentry.captureException) return;
-    Sentry.captureException(err instanceof Error ? err : new Error(String(err)), {
+    Sentry.captureException(err instanceof Error ? err : new Error(reportWords(err)), {
       tags: where ? { where } : undefined,
     });
   }catch(e){ /* never throw from the reporter */ }

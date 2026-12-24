@@ -149,6 +149,11 @@ function handleStripeReturn(){
   var paid=p.get('paid'), cancel=p.get('paycancel'), st=p.get('stripe');
   if(!paid && !cancel && !st) return;
   try{ history.replaceState({},'',location.pathname); }catch(e){}
+  // All three returns belong to trainer booking: ?paid= and ?paycancel= come back from a booking checkout, ?stripe=
+  // from a trainer's payout setup. Premium comes back as ?premium=, which this function never reads. Booking is
+  // switched off, so nobody can have paid, yet any link ending in ?paid=x said "Payment complete" and called
+  // notify-booking with whatever id the link carried. The address is still tidied above; nothing is announced.
+  if(typeof MARKETPLACE_ENABLED==='undefined' || !MARKETPLACE_ENABLED) return;
   setTimeout(function(){
     if(paid){ try{ toast('Payment complete 🎉'); }catch(e){} if(typeof notifyBooking==='function') notifyBooking(paid,'paid'); }
     else if(cancel){ try{ toast('Payment canceled'); }catch(e){} }

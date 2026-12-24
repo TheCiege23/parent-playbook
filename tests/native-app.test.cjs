@@ -10,7 +10,8 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
 const base = path.resolve(__dirname, '..');
-const read = f => fs.readFileSync(path.join(base, f), 'utf8');
+// Line endings are normalised: a Windows checkout has CRLF, and the assertions below quote two-line snippets.
+const read = f => fs.readFileSync(path.join(base, f), 'utf8').replace(/\r\n/g, '\n');
 
 // A fake Capacitor runtime: registerPlugin returns recording stubs.
 function fakeCapacitor(platform, overrides = {}) {

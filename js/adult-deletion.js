@@ -168,12 +168,16 @@ function adultLoggedDaysMarkup(rows){
       : H`<p class="empty">No days logged.</p>`}`;
 }
 
+// A list that could not be read. An answer that never came is not "not on this account yet", which is what a parent with
+// no signal was told.
+const adultNotRead = (error, notHere) => (error && error.code ? notHere : 'This could not load. Check your connection and try again.');
+
 // The sheets write their content in after loading. The dialog is named by its heading's id, as in js/adult-progress.js,
 // so what is written in later keeps that id and the dialog keeps its name.
 function adultSheetWriter(bg){
   const card = bg.querySelector('.sheet');
   const titleId = card.getAttribute('aria-labelledby');
-  return html => { card.innerHTML = '<div class="grab"></div>' + (titleId ? html.replace('<h3>', '<h3 id="' + titleId + '">') : html); return card; };
+  return html => { card.innerHTML = titleId ? html.replace('<h3>', '<h3 id="' + titleId + '">') : html; return card; };
 }
 
 // A list with a Delete on each row. After each delete the list is read again, so it shows what the database holds, and
@@ -185,7 +189,7 @@ async function adultDeleteList({ title, unavailable, load, markup, attr, describ
   const write = adultSheetWriter(bg);
   const paint = async () => {
     const { data, error } = await load(uid);
-    if (error) { console.error(error); return write(H`<h3>${esc(title)}</h3><p class="empty">${esc(unavailable)}</p>`); }
+    if (error) { console.error(error); return write(H`<h3>${esc(title)}</h3><p class="empty">${esc(adultNotRead(error, unavailable))}</p>`); }
     const card = write(markup(data));
     card.querySelectorAll('[' + attr + ']').forEach(btn => btn.onclick = async () => {
       const row = data.find(r => r.id === btn.getAttribute(attr)); if (!row) return;
@@ -194,7 +198,7 @@ async function adultDeleteList({ title, unavailable, load, markup, attr, describ
       const result = await remove(uid, row.id);
       if (result.ok) toast(done); else adultFail(result.error, where, failed);
       (await paint()).focus();
-      renderApp('adult');
+      showSaved('adult', bg.isConnected === false);
     });
     return card;
   };
@@ -237,7 +241,7 @@ async function openAdultDeleteRecord(){
   const found = await adultRecordCounts(uid);
   if (found.error) {
     console.error(found.error);
-    write(H`<h3>${title}</h3><p class="empty">Your training record isn’t available on this account yet.</p><button class="btn ghost" id="adDelNo">Close</button>`)
+    write(H`<h3>${title}</h3><p class="empty">${esc(adultNotRead(found.error, 'Your training record isn’t available on this account yet.'))}</p><button class="btn ghost" id="adDelNo">Close</button>`)
       .querySelector('#adDelNo').onclick = () => bg.remove();
     return;
   }
@@ -266,7 +270,7 @@ async function openAdultDeleteRecord(){
         ? 'These are still here: ' + adultRecordLines(result.counts).join('; ') + '. Try again, and if they stay, email support@playbookbp.com.'
         : 'Could not finish deleting your training record. Try again.';
       go.textContent = 'Delete my training record'; go.disabled = false;
-      renderApp('adult');
+      showSaved('adult', bg.isConnected === false);
       return;
     }
     bg.remove(); toast('Your training record is deleted'); state.adultSection = 'training'; renderApp('adult');

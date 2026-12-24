@@ -8,7 +8,8 @@
 // which means the token itself: Apple or Google issue it to this app install, the app sends it here
 // and nowhere else, and holding it conveys nothing without our APNs key or Firebase service account.
 //
-// sendPush() routes each row by its endpoint, so every notify-* function keeps one loop.
+// sendPush() routes each row by its endpoint, so every notify-* function keeps one loop, and gives each send ten
+// seconds, so one endpoint that never answers cannot hold that loop up.
 //
 // No SDKs: both services take a signed JWT, and WebCrypto in the Edge runtime signs ES256 (APNs) and
 // RS256 (Google OAuth) natively. Tokens are cached in memory for well under their lifetime.
@@ -95,9 +96,10 @@ export function readNativeEnv(get) {
 }
 
 /**
- * createNativePush({ config, fetch, now, subtle }) -> { configured, send(subscription, payload) }
+ * createNativePush({ config, fetch, now, subtle }) -> { configured, send(subscription, payload, { signal }) }
  *   config   readNativeEnv(Deno.env.get)
  *   payload  { title, body, url }
+ *   signal   optional AbortSignal; sendPush() aborts it when a send runs out of time, which cancels the request
  */
 export function createNativePush({ config = {}, fetch = globalThis.fetch, now = () => Date.now(), subtle = globalThis.crypto?.subtle } = {}) {
   const apns = config.apns || {};
@@ -124,7 +126,7 @@ export function createNativePush({ config = {}, fetch = globalThis.fetch, now = 
     return value;
   }
 
-  async function googleBearer() {
+  async function googleBearer(signal) {
     const at = now();
     if (googleToken && at < googleToken.expiresAt - 60_000) return googleToken.value;
     if (!googleKey) {
@@ -138,6 +140,7 @@ export function createNativePush({ config = {}, fetch = globalThis.fetch, now = 
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: 'grant_type=' + encodeURIComponent('urn:ietf:params:oauth:grant-type:jwt-bearer') + '&assertion=' + encodeURIComponent(assertion),
+      signal,
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.access_token) throw sendError(res.status, 'google oauth: ' + (data.error || res.status));
@@ -145,7 +148,7 @@ export function createNativePush({ config = {}, fetch = globalThis.fetch, now = 
     return googleToken.value;
   }
 
-  async function sendIos(token, { title, body, url }) {
+  async function sendIos(token, { title, body, url }, signal) {
     const res = await fetch(APNS_HOST[apns.environment] + '/3/device/' + encodeURIComponent(token), {
       method: 'POST',
       headers: {
@@ -156,6 +159,7 @@ export function createNativePush({ config = {}, fetch = globalThis.fetch, now = 
         'content-type': 'application/json',
       },
       body: JSON.stringify({ aps: { alert: { title, body }, sound: 'default' }, url: url || '/' }),
+      signal,
     });
     if (res.ok) return;
     const data = await res.json().catch(() => ({}));
@@ -169,10 +173,10 @@ export function createNativePush({ config = {}, fetch = globalThis.fetch, now = 
     throw sendError(res.status, 'apns: ' + reason);
   }
 
-  async function sendAndroid(token, { title, body, url }) {
+  async function sendAndroid(token, { title, body, url }, signal) {
     const res = await fetch('https://fcm.googleapis.com/v1/projects/' + encodeURIComponent(fcm.project_id) + '/messages:send', {
       method: 'POST',
-      headers: { authorization: 'Bearer ' + await googleBearer(), 'content-type': 'application/json' },
+      headers: { authorization: 'Bearer ' + await googleBearer(signal), 'content-type': 'application/json' },
       body: JSON.stringify({
         message: {
           token,
@@ -181,6 +185,7 @@ export function createNativePush({ config = {}, fetch = globalThis.fetch, now = 
           android: { priority: 'high', notification: { sound: 'default' } },
         },
       }),
+      signal,
     });
     if (res.ok) return;
     const data = await res.json().catch(() => ({}));
@@ -191,16 +196,16 @@ export function createNativePush({ config = {}, fetch = globalThis.fetch, now = 
     throw sendError(res.status, 'fcm: ' + code);
   }
 
-  async function send(subscription, payload) {
+  async function send(subscription, payload, { signal } = {}) {
     const endpoint = subscription && subscription.endpoint;
     const platform = nativePlatformOf(endpoint);
     if (platform === 'ios') {
       if (!configured.ios) throw sendError(null, 'apns: not configured');
-      return sendIos(endpoint.slice(PREFIX.ios.length), payload);
+      return sendIos(endpoint.slice(PREFIX.ios.length), payload, signal);
     }
     if (platform === 'android') {
       if (!configured.android) throw sendError(null, 'fcm: not configured');
-      return sendAndroid(endpoint.slice(PREFIX.android.length), payload);
+      return sendAndroid(endpoint.slice(PREFIX.android.length), payload, signal);
     }
     throw sendError(null, 'not a native endpoint');
   }
@@ -208,18 +213,43 @@ export function createNativePush({ config = {}, fetch = globalThis.fetch, now = 
   return { configured, send };
 }
 
+// How long one send may take. A browser's push endpoint is a URL the subscriber supplied, so it can be a host that
+// takes the connection and then never answers, and every sender works through its subscriptions one at a time.
+// Until 2026-12-23 nothing limited a send, so one such row held up every parent behind it in the loop.
+export const PUSH_TIMEOUT_MS = 10_000;
+
 /**
  * One send to one push_subscriptions row, whatever it is.
- *   push    the web-push module, VAPID details already set
- *   native  createNativePush(...) result, or null when the function was built without it
+ *   push       the web-push module, VAPID details already set
+ *   native     createNativePush(...) result, or null when the function was built without it
+ *   timeoutMs  how long to wait for this send; PUSH_TIMEOUT_MS unless a test says otherwise
+ *
+ * A send still unfinished after timeoutMs is given up on. It rejects like any other failed send, with no
+ * statusCode, so the caller reports it and moves on; it is not a 404 or 410, so the row is not reaped. A request to
+ * Apple or Google is cancelled through the signal. web-push takes no signal, so a browser push that ran out of time
+ * is left behind rather than cancelled, and may still arrive.
  */
-export async function sendPush({ push, native }, subscription, payload) {
-  if (nativePlatformOf(subscription && subscription.endpoint)) {
-    if (!native) throw sendError(null, 'native push not configured');
-    return native.send(subscription, payload);
+export async function sendPush({ push, native }, subscription, payload, { timeoutMs = PUSH_TIMEOUT_MS } = {}) {
+  const isNative = nativePlatformOf(subscription && subscription.endpoint) !== null;
+  if (isNative && !native) throw sendError(null, 'native push not configured');
+  const controller = new AbortController();
+  let timer;
+  const outOfTime = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => {
+      // Reject before cancelling, so the caller hears "timed out" and not the abort that follows from it.
+      reject(sendError(null, 'push timed out after ' + timeoutMs + 'ms'));
+      controller.abort();
+    }, timeoutMs);
+  });
+  try {
+    const sending = isNative
+      ? native.send(subscription, payload, { signal: controller.signal })
+      : push.sendNotification(
+        { endpoint: subscription.endpoint, keys: { p256dh: subscription.p256dh, auth: subscription.auth } },
+        JSON.stringify(payload),
+      );
+    return await Promise.race([sending, outOfTime]);
+  } finally {
+    clearTimeout(timer);
   }
-  return push.sendNotification(
-    { endpoint: subscription.endpoint, keys: { p256dh: subscription.p256dh, auth: subscription.auth } },
-    JSON.stringify(payload),
-  );
 }

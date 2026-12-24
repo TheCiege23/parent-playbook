@@ -68,7 +68,7 @@ test('no surface in this screen derives a calendar day from UTC', () => {
 
 test('the roster table and the export filename both use the local day', () => {
   const text = source();
-  assert.match(text, /esc\(s\.latest\?\.meta\.captured_day\|\|'—'\)/,
+  assert.match(text, /esc\(fmtDate\(s\.latest\?\.meta\.captured_day\)\|\|'—'\)/,
     'the roster table should print the local captured day');
   assert.match(text, /'adult-reference-comparison-'\+localDay\(new Date\(result\.current\.capturedAt\)\)/,
     'the downloaded file should be named for the local day, not a UTC one');
@@ -77,6 +77,6 @@ test('the roster table and the export filename both use the local day', () => {
 test('the reference table renders a missing capture date rather than crashing', () => {
   const text = source();
   // localDay(new Date(undefined)) would be NaN-NaN-NaN, so the null case must short-circuit.
-  assert.match(text, /row\.captured_at\?localDay\(new Date\(row\.captured_at\)\):'—'/,
+  assert.match(text, /row\.captured_at\?fmtDate\(localDay\(new Date\(row\.captured_at\)\)\):'—'/,
     'a reference row with no capture date should render an em dash');
 });

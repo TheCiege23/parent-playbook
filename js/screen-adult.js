@@ -35,7 +35,7 @@ async function screenAdult(){
   const top = adultTopBar();
   if (results.some(r => r.error)) {
     results.filter(r => r.error).forEach(r => console.error(r.error));
-    $("#screen").innerHTML = H`${top}<div class="app-pad"><p class="empty">Your training record isn't available on this account yet.</p></div>`;
+    $("#screen").innerHTML = H`${top}<div class="app-pad">${adultLoadFailed(results, "Your training record isn't available on this account yet.")}</div>`;
     bindAdultChrome();
     return;
   }
@@ -147,7 +147,7 @@ async function screenAdult(){
     b.disabled = true;
     const { error } = await sb.from('adult_goals').delete().eq('id', b.dataset.adultGoalRemove).eq('guardian_id', uid);
     if (error) { adultFail(error, 'adult:removeGoal', 'Could not remove that goal'); b.disabled = false; return; }
-    renderApp('adult');
+    showSaved('adult', b.isConnected === false);
   });
   $("#screen").querySelectorAll('[data-adult-done]').forEach(b => b.onclick = async () => {
     const item = items.find(i => i.id === b.dataset.adultDone); if (!item) return;
@@ -158,7 +158,7 @@ async function screenAdult(){
       ? await sb.from('adult_workout_logs').delete().eq('id', existing.id).eq('guardian_id', uid)
       : await sb.from('adult_workout_logs').insert({ guardian_id:uid, schedule_item_id:item.id, done_on:date, minutes:item.duration_min || null });
     if (error) { adultFail(error, 'adult:toggleDone', 'Could not save that'); b.disabled = false; return; }
-    renderApp('adult');
+    showSaved('adult', b.isConnected === false);
   });
   $("#screen").querySelectorAll('[data-adult-edit]').forEach(b => b.onclick = () => {
     const item = items.find(i => i.id === b.dataset.adultEdit);
@@ -184,7 +184,17 @@ function adultSectionSwitch(active){
   return H`<div class="chipgrid two" role="tablist" aria-label="Your training" style="margin:0 0 12px">${[['training', 'Training'], ['eating', 'Eating']].map(([k, l]) =>
     H`<button type="button" class="chip${k === active ? ' on' : ''}" role="tab" aria-selected="${k === active ? 'true' : 'false'}" data-adult-section="${k}">${l}</button>`).join('')}</div>`;
 }
+// Two different things: the record is not on this account yet, or nothing answered (status 0 is a request that never
+// arrived). With no signal a parent used to be told the first one.
+function adultLoadFailed(results, notHere){
+  const unanswered = results.some(r => r.error && r.status === 0);
+  return unanswered
+    ? H`<p class="empty">This could not load. Check your connection and try again.</p>
+      <button class="btn ghost" id="ppRetry" style="margin-top:12px">Try again</button>`
+    : H`<p class="empty">${notHere}</p>`;
+}
 function bindAdultChrome(){
+  { const b = $("#ppRetry"); if (b) b.onclick = () => renderApp('adult'); }
   { const b = $("#adultBack"); if (b) b.onclick = () => renderApp('account'); }
   { const b = $("#adultAddChild"); if (b) b.onclick = () => startChildSetup(); }
   { const b = $("#adultLogout"); if (b) b.onclick = () => logOutOfApp(); }
@@ -230,7 +240,7 @@ function openAdultGoal(){
   let kind = 'strength';
   const bg = sheet(H`<h3>Add a goal</h3>
     <div class="field"><label>Kind</label>
-      <div class="chipgrid">${Object.entries(ADULT_GOAL_KINDS).map(([k, l]) => H`<button class="chip${k === kind ? ' on' : ''}" data-goal-kind="${k}">${esc(l)}</button>`).join('')}</div></div>
+      <div class="chipgrid">${Object.entries(ADULT_GOAL_KINDS).map(([k, l]) => H`<button class="chip${k === kind ? ' on' : ''}" aria-pressed="${k === kind}" data-goal-kind="${k}">${esc(l)}</button>`).join('')}</div></div>
     <div class="field"><label>In your words</label><input id="adGoalLabel" maxlength="120" placeholder="e.g. Deadlift with good form"/></div>
     <p style="font-size:11.5px;color:var(--muted);margin:-4px 2px 12px">A weight-trend goal shows the readings you enter from your scale. The app doesn't set a target for you.</p>
     <button class="btn" id="adGoalSave">Save goal</button>`);
@@ -295,11 +305,14 @@ function openAdultItem(item, exercises){
     const { error } = await sb.from('adult_schedule_exercises').insert({ ...v.value, item_id:item.id, guardian_id:state.user.id,
       position:Math.min((exercises || []).length, 50) });
     if (error) { adultFail(error, 'adult:exercise', 'Could not add the exercise'); btn.disabled = false; return; }
+    const left = bg.isConnected === false;
     bg.remove();
     await renderApp('adult');
-    const { data } = await sb.from('adult_schedule_exercises').select('*').eq('item_id', item.id).eq('guardian_id', state.user.id)
+    if (left) return;                                  // closed while it was added: the workout does not open again
+    const { data, error: unread } = await sb.from('adult_schedule_exercises').select('*').eq('item_id', item.id).eq('guardian_id', state.user.id)
       .order('position').order('created_at');
-    openAdultItem(item, data || []);
+    if (unread) { console.error(unread); return; }     // it is added; the list would open empty
+    if (state.shownTab === 'adult') openAdultItem(item, data || []);
   };
   bg.querySelectorAll('[data-adult-exercise-remove]').forEach(b => b.onclick = async () => {
     b.disabled = true;
